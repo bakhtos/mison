@@ -7,9 +7,8 @@ from abc import ABC
 import networkx as nx
 from pydriller import ModificationType
 
-__all__ = ['DevComponentMapping', 'DevFileMapping', 'DEV_STOP_LIST']
+__all__ = ['DevComponentMapping', 'DevFileMapping']
 
-DEV_STOP_LIST = {"(none)", ""}
 
 
 class Node(ABC):
