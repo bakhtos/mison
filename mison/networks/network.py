@@ -1,7 +1,8 @@
 from mison.miner import Commit
 
 from collections.abc import Mapping
-from typing import Union, Callable, Iterable
+from typing import Union, Callable, Iterable, final, Set
+from abc import ABC
 
 import networkx as nx
 from pydriller import ModificationType
@@ -9,6 +10,261 @@ from pydriller import ModificationType
 __all__ = ['DevComponentMapping', 'DevFileMapping', 'DEV_STOP_LIST']
 
 DEV_STOP_LIST = {"(none)", ""}
+
+
+class Node(ABC):
+
+    def __init__(self, identity):
+        self._identity = identity
+        self._aliases = []
+
+    @property
+    @final
+    def identity(self):
+        return self._identity
+
+    @property
+    @final
+    def aliases(self):
+        return self._aliases
+
+    @final
+    def add_alias(self, alias):
+        self._aliases.append(alias)
+
+    @final
+    def absorb(self, other):
+        self._aliases = list(
+            set(self._aliases)
+            | set(other.aliases)
+            | {other.identity}
+        )
+
+
+    @final
+    def __eq__(self, other):
+        return (
+            type(self) is type(other)
+            and self.identity == other.identity
+        )
+
+    @final
+    def __hash__(self):
+        return hash((type(self), self._identity))
+
+
+class Component(Node):
+    pass
+
+
+class File(Component):
+    pass
+
+
+class Developer(Node):
+    pass
+
+
+class DevFileMappingNew():
+
+    def __init__(self, *commits: Iterable[Commit]):
+        """
+        Construct a mapping of developers committing to files.
+
+        This function generates a NetworkX graph (`DevFileMapping`) that represents the relationship between
+        developers and the files they have modified. The resulting graph consists of two types of nodes:
+
+        - **Developers** (`type="dev"`)
+        - **Files** (`type="file"`)
+
+        Edges between developers and files indicate that a developer has modified a particular file in at least
+        one commit. Each edge includes a `"commits"` attribute, which is a list of `mison.miner.Commit` objects
+        representing the commits where the developer changed the file.
+
+        ### Graph Properties:
+        - **Nodes**: Each node has a `"type"` attribute set to either `"dev"` (developer) or `"file"` (file).
+        - **Edges**: An edge exists between a developer and a file if the developer has modified that file.
+          The `"commits"` attribute on the edge contains the list of related commits.
+
+        :param commits: An Iterable, list of positional argument or a single instance of mison.miner.Commit objects
+        """
+        self._network = nx.Graph()
+        self._files: Set[File] = set()
+        self._devs: Set[Developer] = set()
+        if len(commits) > 0:
+            self.add_commits(*commits)
+
+
+    def add_commits(self, *commits):
+        # If only one argument is passed
+        if len(commits) == 1:
+            obj = commits[0]
+            if isinstance(obj, Iterable) and not isinstance(obj, (str, bytes)):
+                # Single iterable provided (but not a string or bytes)
+                for item in obj:
+                    self.add_commit(item)
+            elif isinstance(obj, Commit):
+                # Single non-iterable object
+                self.add_commit(obj)
+        else:
+            # Multiple positional arguments provided
+            for obj in commits:
+                self.add_commit(obj)
+
+    def add_commit(self, commit: Commit):
+        dev = Developer(commit.author_email)
+        self._network.add_node(dev, type='dev')
+        self._devs.add(dev)
+        for file in commit.modified_files:
+            file = File(file.path)
+            self._network.add_node(file, type='file')
+            self._files.add(file)
+            if self._network.has_edge(dev, file):
+                self._network[dev][file]['commits'] += [commit]
+            else:
+                self._network.add_edge(dev, file, commits=[commit])
+
+    @property
+    def devs(self):
+        return self._devs
+
+    @property
+    def files(self):
+        return self._files
+
+    def add_dev(self, dev: Developer):
+        self._network.add_node(dev, type="dev")
+        self._devs.add(dev)
+
+    def remove_dev(self, dev: Developer):
+        self._network.remove_node(dev)
+        self._devs.remove(dev)
+
+    def add_file(self, file: File):
+        self._network.add_node(file, type="file")
+        self._files.add(file)
+
+    def remove_file(self, file: File):
+        self._network.remove_node(file)
+        self._files.remove(file)
+
+    def map_developers(self, developer_mapping: Union[Mapping, Callable]):
+        """
+        Remap developers in a DevFileMapping.
+
+        This function updates the DevFileMapping by replacing developers
+        according to the provided `developer_mapping`. Each occurrence of an old developer (`old_dev`)
+        is replaced with a new developer (`new_dev = developer_mapping[old_dev]`), while preserving and
+        reconnecting the links accordingly.
+
+        If multiple developers are mapped to the same new developer, their links to files
+        are merged under the new developer.
+
+        ### Developer Mapping Options:
+        - **Dictionary (`dict[old_dev, new_dev]`)**: Maps specific developers to new ones. Developers not included
+          in the dictionary remain unchanged.
+        - **Function (`Callable[[old_dev], new_dev]`)**: A function that takes a developer email and returns the
+          new email. If the function returns the same developer email, the developer remains unchanged.
+
+        :param developer_mapping: A dictionary or function mapping old developers to new ones.
+        """
+        devs = self._devs
+        new_devs = set()
+        if callable(developer_mapping):
+            mapping_iter = map(developer_mapping, devs)
+        elif isinstance(developer_mapping, Mapping):
+            mapping_iter = map(lambda x: developer_mapping.get(x, x), devs)
+        else:
+            raise ValueError("developer_mapping must be a Mapping or a Callable")
+        for old_dev, new_dev in zip(devs, mapping_iter):
+            if old_dev == new_dev:
+                print(f"Keeping {old_dev}")
+                new_devs.add(old_dev)
+                continue
+            print(f"Replacing {old_dev} with {new_dev}")
+            new_dev.absorb(old_dev)
+            if new_dev not in self._network:
+                self._network.add_node(new_dev, type='dev')
+            for _, file, data in self._network.edges(old_dev, data=True):
+                if self._network.has_edge(new_dev, file):
+                    self._network[new_dev][file]["commits"].extend(
+                        data["commits"])
+                else:
+                    self._network.add_edge(new_dev, file,
+                        commits=list(data["commits"]))
+            self._network.remove_node(old_dev)
+            new_devs.add(new_dev)
+        self._devs = new_devs
+
+
+    def map_renamed_files(self):
+        """
+        Map renamed files in a `DevFileMapping` graph to their latest filenames.
+
+        This function updates a `DevFileMapping` graph by tracking file renames across commits and
+        ensuring that all references to old filenames are mapped to their latest version.
+
+        ### How It Works:
+        - Resolve each file's latest name by scanning the commit history for file renames
+            (`ModificationType.RENAME`) and records rename chains.
+        - Updates the graph:
+          - If an old filename has a newer version, it is **replaced** with the latest filename.
+          - Merge edges from the old file node to the new file node while preserving commit data.
+          - Store the list of old filenames under the `"old_paths"` attribute of the latest filename.
+
+        ### Graph Updates:
+        - **Nodes**: Old filenames are removed, and their data is merged into the latest filename node.
+        - **Edges**: Developers previously linked to an old filename are reconnected to the latest filename.
+        - **Attributes**: Each latest filename node retains a list of `"old_paths"` for traceability.
+
+        :param self: A `DevFileMapping` graph
+        :return: An updated `DevFileMapping` graph where all renamed files are mapped to their newest filenames.
+        """
+        file_to_chain = dict()
+        commits = set()
+        for u, v, data in self._network.edges.data(data="commits"):
+            commits.update(data)
+        commits = sorted(commits, key=lambda x: x.commit_date)
+        for commit in commits:
+            for modified_file in commit.modified_files:
+                if modified_file.modification_type == ModificationType.RENAME:
+                    old = File(modified_file.old_path)
+                    new = File(modified_file.new_path)
+
+                    if old in file_to_chain:
+                        # Continue an existing chain
+                        chain = file_to_chain[old]
+                        chain.append(new)
+
+                        # Update the mapping for the new file
+                        file_to_chain[new] = chain
+                    else:
+                        # Start a new chain
+                        chain = [old, new]
+                        file_to_chain[new] = chain
+                        file_to_chain[old] = chain  # Reference old name too
+        for chain in file_to_chain.values():
+            newest_filename = chain[-1]
+            for old_file in chain[:-1]:
+                if old_file not in self._network:
+                    continue
+                print(f"Mapping {old_file} to {newest_filename}")
+                newest_filename.absorb(old_file)
+                if newest_filename not in self._network:
+                    self._network.add_node(newest_filename, type="file")
+                    self._files.add(newest_filename)
+                for _, dev, data in self._network.edges(old_file, data=True):
+                    if self._network.has_edge(newest_filename, dev):
+                        self._network[newest_filename][dev]["commits"].extend(
+                            data["commits"])
+                    else:
+                        self._network.add_edge(newest_filename, dev,
+                            commits=list(data["commits"]))
+                self._network.remove_node(old_file)
+                self._files.remove(old_file)
+
+
+
 
 
 class DevFileMapping(nx.Graph):
@@ -205,18 +461,6 @@ class DevFileMapping(nx.Graph):
                     self.remove_node(old_file)
                     self._files.remove(old_file)
 
-    def quick_clean_devs(self):
-        """
-        Remove developers who found in a common stoplist.
-
-        :param self: A graph of either DevComponentMapping or DevFileMapping
-        :return: The filtered graph (graph is modified in-place)
-        """
-        nodes_remove = {node for node in self._devs if node in DEV_STOP_LIST}
-        for node in nodes_remove:
-            print(f"Found {node}; to be removed")
-        self.remove_nodes_from(nodes_remove)
-
 
 class DevComponentMapping(nx.Graph):
     def __init__(self, G: DevFileMapping, component_mapping: Union[Mapping, Callable]):
@@ -282,16 +526,3 @@ class DevComponentMapping(nx.Graph):
     def devs(self):
         return self._devs
 
-
-def _split_bipartite_nodes(G: Union[DevFileMapping, DevComponentMapping], type):
-    """
-    Get two sets of nodes from a bipartite network.
-
-    For a DevFileMapping or a DevComponentMapping, return two sets of nodes: nodes with "type" type and all others.
-    :param G: A graph of either DevFileMapping or DevComponentMapping
-    :param type: type of nodes to split over
-    :return: top, bottom - top nodes are of "type" type and bottom are the rest
-    """
-    top = {n for n, d in G.nodes(data=True) if d["type"] == type}
-    bottom = set(G) - top
-    return top, bottom
