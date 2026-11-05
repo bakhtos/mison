@@ -279,26 +279,29 @@ class DevComponentMapping:
                         commits=commits,
                     )
 
-    def map_developers(self, developer_mapping: Union[Mapping, Callable],
-                       keep_null=True):
+    def map_developers(self, developer_mapping: Mapping[Developer,Developer|None] | Callable[[Developer],Developer|None],
+                       keep_null: bool = True) -> None:
         """
-        Remap developers in a DevFileMapping.
+        Remap developers in a DevComponentMapping.
 
-        This function updates the DevFileMapping by replacing developers
-        according to the provided `developer_mapping`. Each occurrence of an old developer (`old_dev`)
-        is replaced with a new developer (`new_dev = developer_mapping[old_dev]`), while preserving and
-        reconnecting the links accordingly.
+        This function updates the DevComponentMapping by replacing developers
+        according to the provided `developer_mapping`. Each occurrence of an old developer
+        is replaced with a new developer, while preserving and reconnecting the links accordingly.
 
-        If multiple developers are mapped to the same new developer, their links to files
+        If multiple developers are mapped to the same new developer, their links to components
         are merged under the new developer.
 
         ### Developer Mapping Options:
-        - **Dictionary (`dict[old_dev, new_dev]`)**: Maps specific developers to new ones. Developers not included
-          in the dictionary remain unchanged.
-        - **Function (`Callable[[old_dev], new_dev]`)**: A function that takes a developer email and returns the
-          new email. If the function returns the same developer email, the developer remains unchanged.
+        - **Dictionary (`dict[old_dev, new_dev]`)**: Maps specific developers to new ones.
+        - **Function (`Callable[[old_dev], new_dev]`)**: A function that takes a developer and returns the
+          new developer.
+
+        If the mapping returns the same developer, it remains unchanged.
+        If the mapping returns None, the behavoir is controlled by keep_null: if True, the developer is kept unchanged,
+        if False - the developer is removed.
 
         :param developer_mapping: A dictionary or function mapping old developers to new ones.
+        :param keep_null: Whether to retain developer mapped to None
         """
 
         if callable(developer_mapping):
@@ -328,7 +331,7 @@ class DevComponentMapping:
         self._map_nodes(node_mapping, keep_null=keep_null)
 
     def map_components(self, component_mapping: Mapping[Component,Component|None] | Callable[[Component],Component|None],
-                       keep_null: bool = True):
+                       keep_null: bool = True) -> None:
         """
         Remap components in a DevComponentMapping.
 
@@ -348,8 +351,10 @@ class DevComponentMapping:
         If the mapping returns None, the behavoir is controlled by keep_null: if True, the component is kept unchanged,
         if False - the component is removed.
 
+        Mapping a File to a Component locks the commit history, no new commits can be added.
+
         :param component_mapping: A dictionary or function mapping old components to new ones.
-        :param keep_null: Whether to retain components mapped to null
+        :param keep_null: Whether to retain components mapped to None
         """
 
         if callable(component_mapping):
