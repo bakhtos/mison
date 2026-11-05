@@ -1,7 +1,7 @@
 from mison.miner import Commit
 
 from collections.abc import Mapping
-from typing import Union, Callable, Iterable, final, Set
+from typing import Union, Callable, Iterable, final
 from abc import ABC
 
 import networkx as nx
@@ -30,15 +30,22 @@ class Node(ABC):
 
     @final
     def add_alias(self, alias):
-        self._aliases.append(alias)
+        if alias != self.identity and alias not in self._aliases:
+            self._aliases.append(alias)
 
     @final
     def absorb(self, other):
-        self._aliases = list(
-            set(self._aliases)
-            | set(other.aliases)
-            | {other.identity}
+        if type(self) is not type(other):
+            raise TypeError("Cannot absorb nodes of different types")
+
+        aliases = (
+                set(self._aliases)
+                | set(other.aliases)
+                | {other.identity}
         )
+
+        aliases.discard(self.identity)
+        self._aliases = list(aliases)
 
 
     @final
@@ -65,7 +72,7 @@ class Developer(Node):
     pass
 
 
-class DevFileMappingNew():
+class DevFileMappingNew:
 
     def __init__(self, *commits: Iterable[Commit]):
         """
@@ -89,11 +96,17 @@ class DevFileMappingNew():
         :param commits: An Iterable, list of positional argument or a single instance of mison.miner.Commit objects
         """
         self._network = nx.Graph()
-        self._files: Set[File] = set()
-        self._devs: Set[Developer] = set()
+        self._nodes: dict[Node, Node] = {}
         if len(commits) > 0:
             self.add_commits(*commits)
 
+    def _canonical_node(self, node: Node) -> Node:
+        canonical = self._nodes.get(node)
+        if canonical is not None:
+            canonical.absorb(node)
+            return canonical
+        self._nodes[node] = node
+        return node
 
     def add_commits(self, *commits):
         # If only one argument is passed
@@ -112,41 +125,45 @@ class DevFileMappingNew():
                 self.add_commit(obj)
 
     def add_commit(self, commit: Commit):
-        dev = Developer(commit.author_email)
+        dev = self._canonical_node(Developer(commit.author_email))
         self._network.add_node(dev, type='dev')
-        self._devs.add(dev)
         for file in commit.modified_files:
-            file = File(file.path)
+            file = self._canonical_node(File(file.path))
             self._network.add_node(file, type='file')
-            self._files.add(file)
             if self._network.has_edge(dev, file):
                 self._network[dev][file]['commits'] += [commit]
             else:
                 self._network.add_edge(dev, file, commits=[commit])
 
     @property
-    def devs(self):
-        return self._devs
+    def devs(self) -> set[Developer]:
+        return {
+            node for node in self._nodes.values()
+            if isinstance(node, Developer)
+        }
 
     @property
-    def files(self):
-        return self._files
+    def files(self) -> set[File]:
+        return {
+            node for node in self._nodes.values()
+            if isinstance(node, File)
+        }
 
     def add_dev(self, dev: Developer):
+        dev = self._canonical_node(dev)
         self._network.add_node(dev, type="dev")
-        self._devs.add(dev)
+
+    def add_file(self, file: File):
+        file = self._canonical_node(file)
+        self._network.add_node(file, type="file")
 
     def remove_dev(self, dev: Developer):
         self._network.remove_node(dev)
-        self._devs.remove(dev)
-
-    def add_file(self, file: File):
-        self._network.add_node(file, type="file")
-        self._files.add(file)
+        self._nodes.pop(dev, None)
 
     def remove_file(self, file: File):
         self._network.remove_node(file)
-        self._files.remove(file)
+        self._nodes.pop(file, None)
 
     def map_developers(self, developer_mapping: Union[Mapping, Callable]):
         """
@@ -168,34 +185,68 @@ class DevFileMappingNew():
 
         :param developer_mapping: A dictionary or function mapping old developers to new ones.
         """
-        devs = self._devs
-        new_devs = set()
-        if callable(developer_mapping):
-            mapping_iter = map(developer_mapping, devs)
-        elif isinstance(developer_mapping, Mapping):
-            mapping_iter = map(lambda x: developer_mapping.get(x, x), devs)
-        else:
-            raise ValueError("developer_mapping must be a Mapping or a Callable")
-        for old_dev, new_dev in zip(devs, mapping_iter):
-            if old_dev == new_dev:
-                print(f"Keeping {old_dev}")
-                new_devs.add(old_dev)
-                continue
-            print(f"Replacing {old_dev} with {new_dev}")
-            new_dev.absorb(old_dev)
-            if new_dev not in self._network:
-                self._network.add_node(new_dev, type='dev')
-            for _, file, data in self._network.edges(old_dev, data=True):
-                if self._network.has_edge(new_dev, file):
-                    self._network[new_dev][file]["commits"].extend(
-                        data["commits"])
-                else:
-                    self._network.add_edge(new_dev, file,
-                        commits=list(data["commits"]))
-            self._network.remove_node(old_dev)
-            new_devs.add(new_dev)
-        self._devs = new_devs
 
+        if callable(developer_mapping):
+            get_new_dev = developer_mapping
+
+        elif isinstance(developer_mapping, Mapping):
+            get_new_dev = lambda dev: developer_mapping.get(dev, dev)
+
+        else:
+            raise ValueError(
+                "developer_mapping must be a Mapping or Callable"
+            )
+
+        # Snapshot original developers and their edges.
+        # This prevents modifications from affecting later mappings.
+        devs = list(self.devs)
+
+        original_edges = {
+            dev: [
+                (file, list(data["commits"]))
+                for _, file, data in self._network.edges(dev, data=True)
+            ]
+            for dev in devs
+        }
+
+        # Resolve all mappings before modifying the graph.
+        replacements = {
+            dev: self._canonical_node(get_new_dev(dev))
+            for dev in devs
+        }
+
+        for new_dev in replacements.values():
+            if not isinstance(new_dev, Developer):
+                raise TypeError(
+                    "Developer mapping must return Developer objects"
+                )
+
+        # Remove original developer nodes that are being remapped.
+        # Leave file nodes untouched.
+        for dev in devs:
+            self._network.remove_node(dev)
+            self._nodes.pop(dev, None)
+
+        # Insert canonical destinations and restore edges.
+        for old_dev, new_dev in replacements.items():
+
+            canonical = self._canonical_node(new_dev)
+            canonical.absorb(old_dev)
+
+            self._network.add_node(canonical, type="dev")
+
+            for file, commits in original_edges[old_dev]:
+
+                if self._network.has_edge(canonical, file):
+                    self._network[canonical][file]["commits"].extend(
+                        commits
+                    )
+                else:
+                    self._network.add_edge(
+                        canonical,
+                        file,
+                        commits=commits
+                    )
 
     def map_renamed_files(self):
         """
@@ -243,28 +294,46 @@ class DevFileMappingNew():
                         chain = [old, new]
                         file_to_chain[new] = chain
                         file_to_chain[old] = chain  # Reference old name too
+        processed_chains = set()
+
         for chain in file_to_chain.values():
-            newest_filename = chain[-1]
+            chain_id = id(chain)
+            if chain_id in processed_chains:
+                continue
+            processed_chains.add(chain_id)
+            newest_filename = self._canonical_node(chain[-1])
+            if newest_filename not in self._network:
+                self._network.add_node(
+                    newest_filename,
+                    type="file"
+                )
             for old_file in chain[:-1]:
-                if old_file not in self._network:
+                # Resolve the actual canonical source object.
+                old_file = self._nodes.get(old_file, old_file)
+
+                if old_file == newest_filename:
                     continue
-                print(f"Mapping {old_file} to {newest_filename}")
+
+                # Preserve the old identity and all its aliases.
                 newest_filename.absorb(old_file)
-                if newest_filename not in self._network:
-                    self._network.add_node(newest_filename, type="file")
-                    self._files.add(newest_filename)
-                for _, dev, data in self._network.edges(old_file, data=True):
-                    if self._network.has_edge(newest_filename, dev):
-                        self._network[newest_filename][dev]["commits"].extend(
-                            data["commits"])
-                    else:
-                        self._network.add_edge(newest_filename, dev,
-                            commits=list(data["commits"]))
-                self._network.remove_node(old_file)
-                self._files.remove(old_file)
 
+                if old_file in self._network:
+                    for _, dev, data in list(
+                            self._network.edges(old_file, data=True)
+                    ):
+                        if self._network.has_edge(newest_filename, dev):
+                            self._network[newest_filename][dev][
+                                "commits"
+                            ].extend(data["commits"])
+                        else:
+                            self._network.add_edge(
+                                newest_filename,
+                                dev,
+                                commits=list(data["commits"])
+                            )
 
-
+                    self._network.remove_node(old_file)
+                self._nodes.pop(old_file, None)
 
 
 class DevFileMapping(nx.Graph):
