@@ -1,3 +1,5 @@
+import copy
+
 from mison.miner import Commit
 
 from collections.abc import Mapping
@@ -81,12 +83,16 @@ class Component(Node):
         else:
             raise TypeError("Cannot absorb nodes of different types")
 
-        aliases.discard(self.identity)
         self._aliases = aliases
 
 
 class File(Component):
     absorb = Node.absorb
+
+    def as_component(self) -> Component:
+        new_comp = Component(self._identity)
+        new_comp.absorb(self)
+        return new_comp
 
 
 class Developer(Node):
@@ -466,6 +472,46 @@ class DevFileMapping(DevComponentMapping):
 
         self._map_nodes(node_mapping)
         self._commits_locked = True
+
+    def map_files_to_components(self, component_mapping: Mapping[File,Component|None] | Callable[[File],Component|None],
+                                keep_null: bool = True) -> DevComponentMapping:
+
+        network = DevComponentMapping()
+        network.__dict__.update(copy.deepcopy(self.__dict__))
+
+        if callable(component_mapping):
+            get_new_comp = component_mapping
+        elif isinstance(component_mapping, Mapping):
+            get_new_comp = lambda comp: component_mapping.get(
+                comp, comp if keep_null else None
+            )
+
+        else:
+            raise ValueError(
+                "component_mapping must be a Mapping or Callable"
+            )
+
+        node_mapping = {}
+
+        for comp in self.components:
+            new_comp = get_new_comp(comp)
+            if new_comp is not None and not isinstance(new_comp, Component):
+                raise TypeError(
+                    "Component mapping must return Component or None"
+                )
+
+            if isinstance(new_comp, File):
+                new_comp = new_comp.as_component()
+
+            elif new_comp is None and keep_null:
+                new_comp = comp.as_component()
+
+            node_mapping[comp] = new_comp
+
+        network._map_nodes(node_mapping, keep_null=False)
+        network._commits_locked = True
+        return network
+
 
 
     # def __init__(self, G: DevFileMapping, component_mapping: Union[Mapping, Callable]):
