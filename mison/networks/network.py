@@ -117,9 +117,7 @@ class DevMappingABC(ABC):
 
     @property
     def nodes(self) -> set[Node]:
-        return {
-            node for node in self._nodes.values()
-        }
+        return {node for node in self._nodes.values()}
 
     def add_node(self, node: Node):
         node = self._canonical_node(node)
@@ -131,10 +129,7 @@ class DevMappingABC(ABC):
 
     @property
     def devs(self) -> set[Developer]:
-        return {
-            node for node in self._nodes.values()
-            if isinstance(node, Developer)
-        }
+        return {node for node in self._nodes.values() if isinstance(node, Developer)}
 
     def add_dev(self, dev: Developer):
         self.add_node(dev)
@@ -144,10 +139,7 @@ class DevMappingABC(ABC):
 
     @property
     def components(self) -> set[Component]:
-        return {
-            node for node in self._nodes.values()
-            if isinstance(node, Component)
-        }
+        return {node for node in self._nodes.values() if isinstance(node, Component)}
 
     def add_component(self, component: Component):
         self.add_node(component)
@@ -155,11 +147,7 @@ class DevMappingABC(ABC):
     def remove_component(self, component: Component):
         self.remove_node(component)
 
-    def _map_nodes(
-            self,
-            node_mapping: Mapping[Node, Node | None],
-            keep_null: bool = True,
-    ):
+    def _map_nodes(self, node_mapping: Mapping[Node, Node | None], keep_null: bool = True):
         replacements = {}
         removals = set()
 
@@ -416,10 +404,7 @@ class DevFileMapping(DevMappingABC):
 
     @property
     def files(self) -> set[File]:
-        return {
-            node for node in self._nodes.values()
-            if isinstance(node, File)
-        }
+        return {node for node in self._nodes.values() if isinstance(node, File)}
 
     def add_file(self, file: File):
         self.add_node(file)
@@ -492,7 +477,7 @@ class DevFileMapping(DevMappingABC):
             self._files_chained = True
 
     def map_files(self, file_mapping: Mapping[File, File | None] | Callable[[File], File | None],
-                       keep_null: bool = True) -> None:
+                  keep_null: bool = True) -> None:
         """
         Remap files in a DevFileMapping.
 
@@ -544,7 +529,7 @@ class DevFileMapping(DevMappingABC):
 
 
     def create_component_mapping(self, component_mapping: Mapping[File,Component|None] | Callable[[File],Component|None],
-                                keep_null: bool = True) -> DevComponentMapping:
+                                 keep_null: bool = True) -> DevComponentMapping:
 
         network = DevComponentMapping()
         network._network, network._nodes = copy.deepcopy(
