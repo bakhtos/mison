@@ -1,104 +1,16 @@
 import copy
 
 from mison.miner import Commit
+from .factories import Node, Developer, Component, File, DeveloperFactory, AuthorEmailFactory
 
 from collections.abc import Mapping
-from typing import Callable, Iterable, final
-from abc import ABC, abstractmethod
+from typing import Callable, Iterable
+from abc import ABC
 
 import networkx as nx
 from pydriller import ModificationType
 
 __all__ = ['DevComponentMapping', 'DevFileMapping']
-
-
-
-class Node(ABC):
-
-    @classmethod
-    @abstractmethod
-    def NX_TYPE(cls) -> str:
-        ...
-
-    def __init__(self, identity):
-        self._identity = identity
-        self._aliases = set()
-
-    @property
-    @final
-    def identity(self):
-        return self._identity
-
-    @property
-    @final
-    def aliases(self):
-        return sorted(self._aliases)
-
-    @final
-    def add_alias(self, alias):
-        if alias != self.identity and alias not in self._aliases:
-            self._aliases.add(alias)
-
-    def absorb(self, other):
-        if type(self) is not type(other):
-            raise TypeError("Cannot absorb nodes of different types")
-
-        aliases = (
-                self._aliases
-                | other._aliases
-                | {other.identity}
-        )
-
-        aliases.discard(self.identity)
-        self._aliases = aliases
-
-
-    @final
-    def __eq__(self, other):
-        return (
-            type(self) is type(other)
-            and self.identity == other.identity
-        )
-
-    @final
-    def __hash__(self):
-        return hash((type(self), self._identity))
-
-
-class Component(Node):
-
-    @classmethod
-    def NX_TYPE(cls):
-        return "component"
-
-    def absorb(self, other):
-        if isinstance(other, File):
-            aliases = (
-                    self._aliases
-                    | other._aliases
-                    | {other.identity}
-            )
-        elif isinstance(other, Component):
-            aliases = self._aliases | other._aliases
-        else:
-            raise TypeError("Cannot absorb nodes of different types")
-
-        self._aliases = aliases
-
-
-class File(Component):
-    absorb = Node.absorb
-
-    def as_component(self) -> Component:
-        new_comp = Component(self._identity)
-        new_comp.absorb(self)
-        return new_comp
-
-
-class Developer(Node):
-    @classmethod
-    def NX_TYPE(cls):
-        return "dev"
 
 
 class DevMappingABC(ABC):
@@ -336,7 +248,7 @@ class DevComponentMapping(DevMappingABC):
 
 class DevFileMapping(DevMappingABC):
 
-    def __init__(self, *commits: Commit | Iterable[Commit]):
+    def __init__(self, *commits: Commit | Iterable[Commit], developer_factory: DeveloperFactory = AuthorEmailFactory()):
         """
         Construct a mapping of developers committing to files.
 
@@ -344,7 +256,7 @@ class DevFileMapping(DevMappingABC):
         developers and the files they have modified. The resulting graph consists of two types of nodes:
 
         - **Developers** (`type="dev"`)
-        - **Files** (`type="file"`)
+        - **Files** (`type="component"`)
 
         Edges between developers and files indicate that a developer has modified a particular file in at least
         one commit. Each edge includes a `"commits"` attribute, which is a list of `mison.miner.Commit` objects
@@ -356,11 +268,13 @@ class DevFileMapping(DevMappingABC):
           The `"commits"` attribute on the edge contains the list of related commits.
 
         :param commits: An Iterable, list of positional argument or a single instance of mison.miner.Commit objects
+        :param developer_factory: Strategy used to derive developer identities from commit metadata. Defaults to AuthorEmailFactory.
         """
         super().__init__()
 
         self._commits_locked = False
         self._files_chained = False
+        self._factory = developer_factory
         if len(commits) > 0:
             self.add_commits(*commits)
 
@@ -377,6 +291,8 @@ class DevFileMapping(DevMappingABC):
             elif isinstance(obj, Commit):
                 # Single non-iterable object
                 self.add_commit(obj)
+            else:
+                raise TypeError("Expected a Commit instance or an iterable of Commit instances")
         else:
             # Multiple positional arguments provided
             for obj in commits:
@@ -385,7 +301,9 @@ class DevFileMapping(DevMappingABC):
     def add_commit(self, commit: Commit):
         if self._commits_locked:
             raise ValueError("Commits are locked, cannot add more commits!")
-        dev = self._canonical_node(Developer(commit.author_email))
+        if not isinstance(commit, Commit):
+            raise TypeError(f"Expected Commit, got {type(commit).__name__}")
+        dev = self._canonical_node(self._factory.get_developer(commit))
         self._network.add_node(dev, type=dev.NX_TYPE())
         for file in commit.modified_files:
             file = self._canonical_node(File(file.path))
