@@ -10,7 +10,7 @@ from abc import ABC
 import networkx as nx
 from pydriller import ModificationType
 
-__all__ = ['DevComponentMapping', 'DevFileMapping']
+__all__ = ['DevComponentMapping', 'DevFileMapping', 'DevMappingABC']
 
 
 class DevMappingABC(ABC):

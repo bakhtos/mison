@@ -1,7 +1,6 @@
-from mison.networks import DevComponentMapping, DevFileMapping
+from mison.networks import DevMappingABC
+from mison.networks.factories import NodeJSONEncoder
 
-import itertools
-from typing import Union
 import json
 
 import networkx as nx
@@ -12,13 +11,14 @@ from networkx.algorithms import bipartite
 __all__ = ["CountCollaboration", "CosineCollaboration", "DevCollaboration"]
 
 class DevCollaboration(nx.Graph):
+    """Base class for developer collaboration networks."""
     def __init__(self, G):
         super().__init__(G)
 
     def to_json(self, path):
         net = nx.node_link_data(self, edges="edges")
-        with open(path, 'w') as f:
-            json.dump(net, f, indent=4)
+        with open(path, 'w', encoding='utf-8') as f:
+            json.dump(net, f, indent=4, cls=NodeJSONEncoder)
 
 
 class CountCollaboration(DevCollaboration):
@@ -42,11 +42,9 @@ class CountCollaboration(DevCollaboration):
         *2023 IEEE International Conference on Service-Oriented System Engineering (SOSE)*, pp. 1-8, IEEE.
 
     :param G: A `DevFileMapping` or `DevComponentMapping` graph.
-             to the number of shared files or components.
     """
-    def __init__(self, G: Union[DevComponentMapping, DevFileMapping]):
-        devs = G.devs
-        D = bipartite.weighted_projected_graph(G, nodes=devs, ratio=False)
+    def __init__(self, G: DevMappingABC):
+        D = bipartite.weighted_projected_graph(G._network, nodes=G.devs, ratio=False)
         super().__init__(D)
 
 class CosineCollaboration(DevCollaboration):
@@ -61,8 +59,8 @@ class CosineCollaboration(DevCollaboration):
 
     ### Graph Structure:
     - **Nodes**: Developers.
-    - **Edges**: A weighted edge exists between two developers if their activity vectors (i.e., the files
-      or components they have modified) have a nonzero cosine similarity.
+    - **Edges**: A weighted edge exists between two developers if they have modified at least one common file or component.
+    The edge weight represents their cosine similarity and may be zero.
     - **Edge Weights**: The weight of an edge between developers `u` and `v` is computed as:
 
       \[
@@ -89,32 +87,40 @@ class CosineCollaboration(DevCollaboration):
         from version control systems." *Proceedings of the 4th International Workshop on Cooperative and
         Human Aspects of Software Engineering*, pp. 24-31.
 
-    :param G: A `DevFileMapping` or `DevComponentMapping` graph.
-    :return: A `DevCollaboration` graph where nodes represent developers, and edge weights correspond
-             to the cosine similarity of their log-normalized activity vectors.
+    :param G: A `DevFileMapping` or `DevComponentMapping` object.
     """
-    def __init__(self, G: Union[DevComponentMapping, DevFileMapping]):
-        devs, files = G.devs, G.components
-        devs = sorted(devs)
-        files = sorted(files)
+    def __init__(self, G: DevMappingABC):
+        network = G._network
+
+        devs = sorted(G.devs)
+        files = sorted(G.components)
+
         N_devs = len(devs)
         N_files = len(files)
-        weight = np.zeros(shape=(N_devs, N_files))
+        weights = np.zeros(shape=(N_devs, N_files), dtype=float)
         indexed_devs = {dev: i for i, dev in enumerate(devs)}
         indexed_files = {file: i for i, file in enumerate(files)}
-        log_degree = {file: np.log(N_files / G.degree[file]) for file in files}
 
-        for file, dev in itertools.product(files, devs):
-            if G.has_edge(file, dev):
-                file_index = indexed_files[file]
-                dev_index = indexed_devs[dev]
-                weight[dev_index, file_index] = len(G[file][dev]["commits"]) * log_degree[file]
+        log_degree = {file: np.log(N_files / network.degree[file]) for file in files}
+
+        # Populate the matrix using existing graph edges
+
+        for dev in devs:
+            for file, data in network[dev].items():
+                weights[indexed_devs[dev],
+                        indexed_files[file]
+                ] = (len(data["commits"]) * log_degree[file])
 
         # Compute similarity using NumPy operations
-        norms = np.linalg.norm(weight, axis=1, keepdims=True)
-        normalized_weights = weight / (norms + 1e-10)  # Avoid division by zero
-        similarity_matrix = np.dot(normalized_weights, normalized_weights.T)
+        norms = np.linalg.norm(weights, axis=1, keepdims=True)
+        normalized_weights = np.divide(
+            weights,
+            norms,
+            out=np.zeros_like(weights),
+            where=norms != 0,
+        )
+        similarity_matrix = normalized_weights @ normalized_weights.T
 
-        D: DevCollaboration = bipartite.generic_weighted_projected_graph(G, devs, lambda G, u, v: float(
+        D = bipartite.generic_weighted_projected_graph(network, devs, lambda _, u, v: float(
             similarity_matrix[indexed_devs[u], indexed_devs[v]]))
         super().__init__(D)

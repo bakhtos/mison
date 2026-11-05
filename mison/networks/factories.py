@@ -54,6 +54,13 @@ class Node(ABC):
         )
 
     @final
+    def __lt__(self, other):
+        if type(self) is not type(other):
+            return NotImplemented
+
+        return self.identity < other.identity
+
+    @final
     def __hash__(self):
         return hash((type(self), self._identity))
 
