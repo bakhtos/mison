@@ -95,7 +95,7 @@ class DevMappingABC(ABC):
         # Snapshot source edges.
         original_edges = {
             old_node: [
-                (neighbor, list(data["commits"]))
+                (neighbor, set(data["commits"]))
                 for neighbor, data in self._network.edges(
                     canonical_sources[old_node], data=True
                 )
@@ -129,12 +129,12 @@ class DevMappingABC(ABC):
 
             for neighbor, commits in original_edges.get(old_node, []):
                 if self._network.has_edge(destination, neighbor):
-                    self._network[destination][neighbor]["commits"].extend(commits)
+                    self._network[destination][neighbor]["commits"].update(commits)
                 else:
                     self._network.add_edge(
                         destination,
                         neighbor,
-                        commits=commits,
+                        commits=set(commits),
                     )
 
     def map_developers(self, developer_mapping: Mapping[Developer,Developer|None] | Callable[[Developer],Developer|None],
@@ -309,9 +309,9 @@ class DevFileMapping(DevMappingABC):
             file = self._canonical_node(File(file.path))
             self._network.add_node(file, type=file.NX_TYPE())
             if self._network.has_edge(dev, file):
-                self._network[dev][file]['commits'] += [commit]
+                self._network[dev][file]['commits'].add(commit)
             else:
-                self._network.add_edge(dev, file, commits=[commit])
+                self._network.add_edge(dev, file, commits={commit})
 
     def add_node(self, node: Node):
         if not isinstance(node, (Developer, File)):
