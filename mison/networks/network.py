@@ -16,7 +16,7 @@ class Node(ABC):
 
     def __init__(self, identity):
         self._identity = identity
-        self._aliases = []
+        self._aliases = set()
 
     @property
     @final
@@ -26,13 +26,12 @@ class Node(ABC):
     @property
     @final
     def aliases(self):
-        return self._aliases
+        return sorted(self._aliases)
 
     @final
     def add_alias(self, alias):
         if alias != self.identity and alias not in self._aliases:
-            self._aliases.append(alias)
-            self._aliases.sort()
+            self._aliases.add(alias)
 
     @final
     def absorb(self, other):
@@ -40,13 +39,13 @@ class Node(ABC):
             raise TypeError("Cannot absorb nodes of different types")
 
         aliases = (
-                set(self._aliases)
-                | set(other.aliases)
+                self._aliases
+                | other._aliases
                 | {other.identity}
         )
 
         aliases.discard(self.identity)
-        self._aliases = sorted(aliases)
+        self._aliases = aliases
 
 
     @final
