@@ -32,6 +32,7 @@ class Node(ABC):
     def add_alias(self, alias):
         if alias != self.identity and alias not in self._aliases:
             self._aliases.append(alias)
+            self._aliases.sort()
 
     @final
     def absorb(self, other):
@@ -45,7 +46,7 @@ class Node(ABC):
         )
 
         aliases.discard(self.identity)
-        self._aliases = list(aliases)
+        self._aliases = sorted(aliases)
 
 
     @final
@@ -188,62 +189,67 @@ class DevFileMappingNew:
 
         if callable(developer_mapping):
             get_new_dev = developer_mapping
-
         elif isinstance(developer_mapping, Mapping):
             get_new_dev = lambda dev: developer_mapping.get(dev, dev)
-
         else:
             raise ValueError(
                 "developer_mapping must be a Mapping or Callable"
             )
 
-        # Snapshot original developers and their edges.
-        # This prevents modifications from affecting later mappings.
-        devs = list(self.devs)
+        # Resolve mappings before modifying the graph.
+        replacements = {}
 
-        original_edges = {
-            dev: [
-                (file, list(data["commits"]))
-                for _, file, data in self._network.edges(dev, data=True)
-            ]
-            for dev in devs
-        }
+        for old_dev in self.devs:
+            new_dev = get_new_dev(old_dev)
 
-        # Resolve all mappings before modifying the graph.
-        replacements = {
-            dev: self._canonical_node(get_new_dev(dev))
-            for dev in devs
-        }
-
-        for new_dev in replacements.values():
             if not isinstance(new_dev, Developer):
                 raise TypeError(
                     "Developer mapping must return Developer objects"
                 )
 
-        # Remove original developer nodes that are being remapped.
-        # Leave file nodes untouched.
-        for dev in devs:
-            self._network.remove_node(dev)
-            self._nodes.pop(dev, None)
+            if old_dev != new_dev:
+                replacements[old_dev] = new_dev
+            else:
+                # Preserve aliases even when identity is unchanged.
+                self._canonical_node(new_dev)
 
-        # Insert canonical destinations and restore edges.
-        for old_dev, new_dev in replacements.items():
+        # Resolve all destinations before removing any source nodes.
+        canonical_replacements = {
+            old_dev: self._canonical_node(new_dev)
+            for old_dev, new_dev in replacements.items()
+        }
 
-            canonical = self._canonical_node(new_dev)
-            canonical.absorb(old_dev)
+        # Snapshot edges of only the developers being remapped.
+        original_edges = {
+            old_dev: [
+                (file, list(data["commits"]))
+                for _, file, data in self._network.edges(old_dev, data=True)
+            ]
+            for old_dev in replacements
+        }
 
-            self._network.add_node(canonical, type="dev")
+        # Remove only remapped developers.
+        for old_dev in replacements:
+            self._network.remove_node(old_dev)
+            self._nodes.pop(old_dev, None)
+
+        # Transfer aliases and edges to canonical destinations.
+        for old_dev, new_dev in canonical_replacements.items():
+
+            new_dev.absorb(old_dev)
+
+            self._nodes[new_dev] = new_dev
+            self._network.add_node(new_dev, type="dev")
 
             for file, commits in original_edges[old_dev]:
 
-                if self._network.has_edge(canonical, file):
-                    self._network[canonical][file]["commits"].extend(
+                if self._network.has_edge(new_dev, file):
+                    self._network[new_dev][file]["commits"].extend(
                         commits
                     )
                 else:
                     self._network.add_edge(
-                        canonical,
+                        new_dev,
                         file,
                         commits=commits
                     )
