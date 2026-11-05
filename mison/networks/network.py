@@ -327,6 +327,61 @@ class DevComponentMapping:
 
         self._map_nodes(node_mapping, keep_null=keep_null)
 
+    def map_components(self, component_mapping: Mapping[Component,Component|None] | Callable[[Component],Component|None],
+                       keep_null: bool = True):
+        """
+        Remap components in a DevComponentMapping.
+
+        This function updates the DevComponentMapping by replacing components
+        according to the provided `component_mapping`. Each occurrence of an old component
+        is replaced with a new component, while preserving and reconnecting the links accordingly.
+
+        If multiple components are mapped to the same new component, their links to developers
+        are merged under the new component.
+
+        ### Component Mapping Options:
+        - **Dictionary (`dict[old_comp, new_comp]`)**: Maps specific components to new ones.
+        - **Function (`Callable[[old_comp], new_comp]`)**: A function that takes a component and returns the
+          new component.
+
+        If the mapping returns the same component, it remains unchanged.
+        If the mapping returns None, the behavoir is controlled by keep_null: if True, the component is kept unchanged,
+        if False - the component is removed.
+
+        :param component_mapping: A dictionary or function mapping old components to new ones.
+        :param keep_null: Whether to retain components mapped to null
+        """
+
+        if callable(component_mapping):
+            get_new_comp = component_mapping
+        elif isinstance(component_mapping, Mapping):
+            get_new_comp = lambda comp: component_mapping.get(
+                comp, comp if keep_null else None
+            )
+
+        else:
+            raise ValueError(
+                "component_mapping must be a Mapping or Callable"
+            )
+
+        node_mapping = {}
+
+        lock_commits = False
+        for comp in self.components:
+            new_comp = get_new_comp(comp)
+
+            if new_comp is not None and not isinstance(new_comp, Component):
+                raise TypeError(
+                    "Component mapping must return Component/File or None"
+                )
+            if isinstance(comp, File) and type(new_comp) is Component:
+                lock_commits = True
+
+            node_mapping[comp] = new_comp
+
+        self._map_nodes(node_mapping, keep_null=keep_null)
+        if lock_commits: self._commits_locked = True
+
 
 class DevFileMapping(DevComponentMapping):
 
