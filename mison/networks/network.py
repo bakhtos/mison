@@ -166,17 +166,27 @@ class DevFileMapping:
         self._network.remove_node(file)
         self._nodes.pop(file, None)
 
-    def _map_nodes(self, node_mapping: Mapping[Node, Node]):
-        """Merge mapped nodes in place, preserving aliases and commits."""
-
+    def _map_nodes(
+            self,
+            node_mapping: Mapping[Node, Node | None],
+            keep_null: bool = True,
+    ):
         replacements = {}
+        removals = set()
 
         for old_node, new_node in node_mapping.items():
+            if new_node is None:
+                if not keep_null:
+                    removals.add(old_node)
+                continue
+
             if type(old_node) is not type(new_node):
                 raise TypeError("Cannot map nodes of different types")
 
             if old_node == new_node:
-                self._canonical_node(new_node)
+                canonical = self._nodes.get(old_node)
+                if canonical is not None:
+                    canonical.absorb(new_node)
             else:
                 replacements[old_node] = new_node
 
@@ -204,43 +214,42 @@ class DevFileMapping:
             if canonical_sources[old_node] in self._network
         }
 
-        # Remove only remapped sources.
-        for old_node, source in canonical_sources.items():
+        # Remove nodes mapped to None.
+        for node in removals:
+            canonical = self._nodes.get(node)
+            if canonical is not None:
+                if canonical in self._network:
+                    self._network.remove_node(canonical)
+                self._nodes.pop(canonical, None)
+
+        # Remove nodes being replaced.
+        for source in canonical_sources.values():
             if source in self._network:
                 self._network.remove_node(source)
 
             self._nodes.pop(source, None)
 
-        # Transfer aliases and edges.
+        # Merge aliases and transfer edges.
         for old_node, destination in canonical_destinations.items():
-
             source = canonical_sources[old_node]
 
             destination.absorb(source)
 
-            self._nodes[destination] = destination
-
-            node_type = (
-                "dev" if isinstance(destination, Developer)
-                else "file"
-            )
-
+            node_type = "dev" if isinstance(destination, Developer) else "file"
             self._network.add_node(destination, type=node_type)
 
             for neighbor, commits in original_edges.get(old_node, []):
-
                 if self._network.has_edge(destination, neighbor):
-                    self._network[destination][neighbor][
-                        "commits"
-                    ].extend(commits)
+                    self._network[destination][neighbor]["commits"].extend(commits)
                 else:
                     self._network.add_edge(
                         destination,
                         neighbor,
-                        commits=commits
+                        commits=commits,
                     )
 
-    def map_developers(self, developer_mapping: Union[Mapping, Callable]):
+    def map_developers(self, developer_mapping: Union[Mapping, Callable],
+                       keep_null=True):
         """
         Remap developers in a DevFileMapping.
 
@@ -264,7 +273,10 @@ class DevFileMapping:
         if callable(developer_mapping):
             get_new_dev = developer_mapping
         elif isinstance(developer_mapping, Mapping):
-            get_new_dev = lambda dev: developer_mapping.get(dev, dev)
+            get_new_dev = lambda dev: developer_mapping.get(
+                dev, dev if keep_null else None
+            )
+
         else:
             raise ValueError(
                 "developer_mapping must be a Mapping or Callable"
@@ -273,17 +285,16 @@ class DevFileMapping:
         node_mapping = {}
 
         for dev in self.devs:
-
             new_dev = get_new_dev(dev)
 
-            if not isinstance(new_dev, Developer):
+            if new_dev is not None and not isinstance(new_dev, Developer):
                 raise TypeError(
-                    "Developer mapping must return Developer objects"
+                    "Developer mapping must return Developer or None"
                 )
 
             node_mapping[dev] = new_dev
 
-        self._map_nodes(node_mapping)
+        self._map_nodes(node_mapping, keep_null=keep_null)
 
     def map_renamed_files(self):
         """
