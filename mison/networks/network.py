@@ -2,7 +2,7 @@ from mison.miner import Commit
 
 from collections.abc import Mapping
 from typing import Union, Callable, Iterable, final
-from abc import ABC
+from abc import ABC, abstractmethod
 
 import networkx as nx
 from pydriller import ModificationType
@@ -12,6 +12,11 @@ __all__ = ['DevComponentMapping', 'DevFileMapping']
 
 
 class Node(ABC):
+
+    @classmethod
+    @abstractmethod
+    def NX_TYPE(cls) -> str:
+        ...
 
     def __init__(self, identity):
         self._identity = identity
@@ -32,7 +37,6 @@ class Node(ABC):
         if alias != self.identity and alias not in self._aliases:
             self._aliases.add(alias)
 
-    @final
     def absorb(self, other):
         if type(self) is not type(other):
             raise TypeError("Cannot absorb nodes of different types")
@@ -60,18 +64,38 @@ class Node(ABC):
 
 
 class Component(Node):
-    pass
+
+    @classmethod
+    def NX_TYPE(cls):
+        return "component"
+
+    def absorb(self, other):
+        if isinstance(other, File):
+            aliases = (
+                    self._aliases
+                    | other._aliases
+                    | {other.identity}
+            )
+        elif isinstance(other, Component):
+            aliases = self._aliases | other._aliases
+        else:
+            raise TypeError("Cannot absorb nodes of different types")
+
+        aliases.discard(self.identity)
+        self._aliases = aliases
 
 
 class File(Component):
-    pass
+    absorb = Node.absorb
 
 
 class Developer(Node):
-    pass
+    @classmethod
+    def NX_TYPE(cls):
+        return "dev"
 
 
-class DevFileMapping:
+class DevComponentMapping:
 
     def __init__(self, *commits: Iterable[Commit]):
         """
@@ -94,6 +118,7 @@ class DevFileMapping:
 
         :param commits: An Iterable, list of positional argument or a single instance of mison.miner.Commit objects
         """
+        self._commits_locked = False
         self._network = nx.Graph()
         self._nodes: dict[Node, Node] = {}
         if len(commits) > 0:
@@ -108,6 +133,8 @@ class DevFileMapping:
         return node
 
     def add_commits(self, *commits):
+        if self._commits_locked:
+            raise ValueError("Commits are locked, cannot add more commits!")
         # If only one argument is passed
         if len(commits) == 1:
             obj = commits[0]
@@ -124,11 +151,13 @@ class DevFileMapping:
                 self.add_commit(obj)
 
     def add_commit(self, commit: Commit):
+        if self._commits_locked:
+            raise ValueError("Commits are locked, cannot add more commits!")
         dev = self._canonical_node(Developer(commit.author_email))
-        self._network.add_node(dev, type='dev')
+        self._network.add_node(dev, type=dev.NX_TYPE())
         for file in commit.modified_files:
             file = self._canonical_node(File(file.path))
-            self._network.add_node(file, type='file')
+            self._network.add_node(file, type=file.NX_TYPE())
             if self._network.has_edge(dev, file):
                 self._network[dev][file]['commits'] += [commit]
             else:
@@ -142,27 +171,31 @@ class DevFileMapping:
         }
 
     @property
-    def files(self) -> set[File]:
+    def components(self) -> set[Component]:
         return {
             node for node in self._nodes.values()
-            if isinstance(node, File)
+            if isinstance(node, Component)
         }
 
-    def add_dev(self, dev: Developer):
-        dev = self._canonical_node(dev)
-        self._network.add_node(dev, type="dev")
+    def add_node(self, node: Node):
+        node = self._canonical_node(node)
+        self._network.add_node(node, type=node.NX_TYPE())
 
-    def add_file(self, file: File):
-        file = self._canonical_node(file)
-        self._network.add_node(file, type="file")
+    def add_dev(self, dev: Developer):
+        self.add_node(dev)
+
+    def add_component(self, component: Component):
+        self.add_node(component)
+
+    def remove_node(self, node: Node):
+        self._network.remove_node(node)
+        self._nodes.pop(node, None)
 
     def remove_dev(self, dev: Developer):
-        self._network.remove_node(dev)
-        self._nodes.pop(dev, None)
+        self.remove_node(dev)
 
-    def remove_file(self, file: File):
-        self._network.remove_node(file)
-        self._nodes.pop(file, None)
+    def remove_component(self, component: Component):
+        self.remove_node(component)
 
     def _map_nodes(
             self,
@@ -178,8 +211,9 @@ class DevFileMapping:
                     removals.add(old_node)
                 continue
 
-            if type(old_node) is not type(new_node):
-                raise TypeError("Cannot map nodes of different types")
+            if not (type(old_node) is type(new_node)
+                    or (isinstance(old_node, File) and type(new_node) is Component)):
+                raise TypeError("Cannot map nodes of incompatible types")
 
             if old_node == new_node:
                 canonical = self._nodes.get(old_node)
@@ -233,8 +267,7 @@ class DevFileMapping:
 
             destination.absorb(source)
 
-            node_type = "dev" if isinstance(destination, Developer) else "file"
-            self._network.add_node(destination, type=node_type)
+            self._network.add_node(destination, type=destination.NX_TYPE())
 
             for neighbor, commits in original_edges.get(old_node, []):
                 if self._network.has_edge(destination, neighbor):
@@ -293,6 +326,22 @@ class DevFileMapping:
             node_mapping[dev] = new_dev
 
         self._map_nodes(node_mapping, keep_null=keep_null)
+
+
+class DevFileMapping(DevComponentMapping):
+
+    @property
+    def files(self) -> set[File]:
+        return {
+            node for node in self._nodes.values()
+            if isinstance(node, File)
+        }
+
+    def add_file(self, file: File):
+        self.add_node(file)
+
+    def remove_file(self, file: File):
+        self.remove_node(file)
 
     def map_renamed_files(self):
         """
@@ -356,70 +405,62 @@ class DevFileMapping:
                 node_mapping[old_file] = newest_file
 
         self._map_nodes(node_mapping)
+        self._commits_locked = True
 
 
+    # def __init__(self, G: DevFileMapping, component_mapping: Union[Mapping, Callable]):
+    #     """
+    #     Construct a `DevComponentMapping` graph from a `DevFileMapping` graph by grouping files into components.
+    #
+    #     This function transforms a `DevFileMapping` graph into a `DevComponentMapping` graph by assigning files
+    #     to components using the provided `component_mapping`. Each file in `DevFileMapping` is mapped to a
+    #     component using `component_mapping(file)`. Developers will then be linked to components
+    #     instead of individual files.
+    #
+    #     ### Component Mapping Options:
+    #     - **Dictionary (`dict[file, component]`)** mapping files to their corresponding components.
+    #     - **Function (`Callable[[file], component]`)** returning the component for a given file.
+    #     If a file is **not present in the dictionary** or if the function **returns `None`**, the file is
+    #     **excluded**, and commits involving that file are omitted.
+    #
+    #     ### Graph Structure:
+    #     - **Nodes**:
+    #       - Developers (`type="dev"`)
+    #       - Components (`type="component"`)
+    #     - **Edges**:
+    #       - A developer is connected to a component if they have modified any file belonging to that component.
+    #       - Each edge includes a `"commits"` attribute, which is a list of `mison.miner.Commit` objects representing
+    #         all commits that modified any file mapped to the corresponding component.
+    #
+    #     :param G: A `DevFileMapping` graph to be converted into a `DevComponentMapping` graph.
+    #     :param component_mapping: A dictionary or function that maps files to components.
+    #     :return: A `DevComponentMapping` graph with developers linked to components.
+    #     """
+    #     super().__init__()
+    #     self._components = set()
+    #     devs, files = G.devs, G.files
+    #     self._devs = devs
+    #     self.add_nodes_from(devs, type='dev')
+    #     if callable(component_mapping):
+    #         mapping_iter = map(component_mapping, files)
+    #     elif isinstance(component_mapping, Mapping):
+    #         mapping_iter = map(lambda x: component_mapping.get(x, None), files)
+    #     else:
+    #         raise ValueError("component_mapping must be a Mapping or a Callable")
+    #     for file, component in zip(files, mapping_iter):
+    #         if component is None:
+    #             print(f"File {file} does not belong to a component")
+    #             continue
+    #         print(f"File {file} belongs to {component}")
+    #         if component not in self:
+    #             self.add_node(component, type='component', files={file})
+    #             self._components.add(component)
+    #         else:
+    #             self.nodes[component]["files"].update({file})
+    #         for _, dev, data in G.edges(file, data=True):
+    #             if dev in self.adj[component]:
+    #                 self.adj[component][dev]["commits"].extend(data["commits"])
+    #             else:
+    #                 self.add_edge(dev, component, **data)
 
-class DevComponentMapping(nx.Graph):
-    def __init__(self, G: DevFileMapping, component_mapping: Union[Mapping, Callable]):
-        """
-        Construct a `DevComponentMapping` graph from a `DevFileMapping` graph by grouping files into components.
-
-        This function transforms a `DevFileMapping` graph into a `DevComponentMapping` graph by assigning files
-        to components using the provided `component_mapping`. Each file in `DevFileMapping` is mapped to a
-        component using `component_mapping(file)`. Developers will then be linked to components
-        instead of individual files.
-
-        ### Component Mapping Options:
-        - **Dictionary (`dict[file, component]`)** mapping files to their corresponding components.
-        - **Function (`Callable[[file], component]`)** returning the component for a given file.
-        If a file is **not present in the dictionary** or if the function **returns `None`**, the file is
-        **excluded**, and commits involving that file are omitted.
-
-        ### Graph Structure:
-        - **Nodes**:
-          - Developers (`type="dev"`)
-          - Components (`type="component"`)
-        - **Edges**:
-          - A developer is connected to a component if they have modified any file belonging to that component.
-          - Each edge includes a `"commits"` attribute, which is a list of `mison.miner.Commit` objects representing
-            all commits that modified any file mapped to the corresponding component.
-
-        :param G: A `DevFileMapping` graph to be converted into a `DevComponentMapping` graph.
-        :param component_mapping: A dictionary or function that maps files to components.
-        :return: A `DevComponentMapping` graph with developers linked to components.
-        """
-        super().__init__()
-        self._components = set()
-        devs, files = G.devs, G.files
-        self._devs = devs
-        self.add_nodes_from(devs, type='dev')
-        if callable(component_mapping):
-            mapping_iter = map(component_mapping, files)
-        elif isinstance(component_mapping, Mapping):
-            mapping_iter = map(lambda x: component_mapping.get(x, None), files)
-        else:
-            raise ValueError("component_mapping must be a Mapping or a Callable")
-        for file, component in zip(files, mapping_iter):
-            if component is None:
-                print(f"File {file} does not belong to a component")
-                continue
-            print(f"File {file} belongs to {component}")
-            if component not in self:
-                self.add_node(component, type='component', files={file})
-                self._components.add(component)
-            else:
-                self.nodes[component]["files"].update({file})
-            for _, dev, data in G.edges(file, data=True):
-                if dev in self.adj[component]:
-                    self.adj[component][dev]["commits"].extend(data["commits"])
-                else:
-                    self.add_edge(dev, component, **data)
-
-    @property
-    def components(self):
-        return self._components
-
-    @property
-    def devs(self):
-        return self._devs
 
