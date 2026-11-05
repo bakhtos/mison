@@ -1,7 +1,7 @@
-from mison.networks import DevComponentMapping
-from mison.miner import Commit, CommitJSONEncoder
+from mison.networks import DevMappingABC
+from mison.miner import Commit
+from mison.networks.factories import NodeJSONEncoder, Component, File
 
-from typing import List, Set
 from collections import Counter, defaultdict
 from statistics import harmonic_mean
 from itertools import pairwise
@@ -14,13 +14,14 @@ from networkx import bipartite
 __all__ = ['OrganizationalCoupling', 'LogicalCoupling', 'ComponentCoupling']
 
 class ComponentCoupling(nx.Graph):
+    """Base class for component coupling networks."""
     def __init__(self, G):
         super().__init__(G)
 
     def to_json(self, path):
         net = nx.node_link_data(self, edges="edges")
-        with open(path, 'w') as f:
-            json.dump(net, f, cls=CommitJSONEncoder, indent=4)
+        with open(path, 'w', encoding='utf-8') as f:
+            json.dump(net, f, indent=4, cls=NodeJSONEncoder)
 
 class OrganizationalCoupling(ComponentCoupling):
     """
@@ -53,11 +54,10 @@ class OrganizationalCoupling(ComponentCoupling):
         Cham: Springer Nature Switzerland, 2023.
 
     :param G: A `DevComponentMapping` graph representing developer contributions to components.
-    :return: A `ComponentCoupling` graph where nodes represent components, and edge weights indicate
-             the level of organizational coupling between them.
     """
 
-    def __init__(self, G:DevComponentMapping):
+    def __init__(self, G: DevMappingABC):
+        network = G._network
         devs, components = G.devs, G.components
         contribution_switch = defaultdict(float)  # Contributions switches between two components done by dev
         contribution_value = Counter()  # Contribution values for a components by devs
@@ -65,24 +65,28 @@ class OrganizationalCoupling(ComponentCoupling):
         commits_to_ms_mapping = defaultdict(set)  # Mapping of a commit SHA to the components it touched
         for dev in devs:
             dev_commits_set: set[Commit] = set()
-            for _, component, data in G.edges(dev, data=True):
+            for _, component, data in network.edges(dev, data=True):
+                component_files = (
+                    {component.identity} | component._aliases
+                    if isinstance(component, File)
+                    else component._aliases
+                )
                 for commit in data["commits"]:
                     # Developer made this commit
                     dev_commits_set.add(commit)
                     # Developer made this commit to a specific service
                     dev_commits_to_ms[dev, component].add(commit.sha)
                     # Map commit SHA to component it touched
-                    commits_to_ms_mapping[commit.sha].add(component)
+                    commits_to_ms_mapping[(dev, commit.sha)].add(component)
                     # Calculate contribution value of dev to component by summing over all files of component
-                    component_files = G.nodes[component]["files"]
                     contribution_value[(dev, component)] += sum((mod_file.additions + mod_file.deletions)
                                                                 for mod_file in commit.modified_files
                                                                 if mod_file.path in component_files)
 
             # Get the list of commits a dev made sequentially
-            dev_commits_list: List[Commit] = sorted(dev_commits_set, key=lambda x: x.commit_date)
+            dev_commits_list: list[Commit] = sorted(dev_commits_set, key=lambda x: x.commit_date)
             # Get the list of components a dev touched with their commits sequentially
-            dev_component_list: List[Set[str]] = [commits_to_ms_mapping.get(x.sha) for x in dev_commits_list]
+            dev_component_list: list[set[Component]] = [commits_to_ms_mapping[(dev, x.sha)] for x in dev_commits_list]
             # Calculate contribution switches
             for prev_commit, next_commit in pairwise(dev_component_list):
                 for new_ms in next_commit:
@@ -90,15 +94,15 @@ class OrganizationalCoupling(ComponentCoupling):
                         if new_ms != old_ms:
                             n = len(dev_commits_to_ms[(dev, new_ms)] | dev_commits_to_ms[(dev, old_ms)])
                             contribution_weight = 1/(2*(n-1)) if n != 1 else 0.5
-                            contribution_switch[frozenset([old_ms, new_ms, dev])] += contribution_weight
+                            contribution_switch[(dev, frozenset([old_ms, new_ms]))] += contribution_weight
 
         def org_coupling(G, u, v):
             weight = 0.0
             for dev in devs:
-                weight += contribution_switch.get(frozenset([u, v, dev]), 0.0) * harmonic_mean([contribution_value[(dev, u)], contribution_value[(dev, v)]])
+                weight += contribution_switch.get((dev, frozenset([u, v])), 0.0) * harmonic_mean([contribution_value[(dev, u)], contribution_value[(dev, v)]])
             return weight
 
-        D = bipartite.generic_weighted_projected_graph(G, components, org_coupling)
+        D = bipartite.generic_weighted_projected_graph(network, components, org_coupling)
         super().__init__(D)
 
 
@@ -112,8 +116,9 @@ class LogicalCoupling(ComponentCoupling):
 
     ### How Logical Coupling is Measured:
     - **Nodes**: Components (microservices).
-    - **Edges**: A weighted edge exists between two components if they were modified together in at least
-      one commit.
+    - **Edges**:An edge exists between two components if they share at least one contributing developer.
+    Its weight represents the number of commits in which both components were modified.
+    A weight of zero indicates shared developers without any co-modification.
     - **Edge Weights**: The weight of an edge represents the **number of commits** in which
       the corresponding pair of components was co-modified.
 
@@ -129,17 +134,16 @@ class LogicalCoupling(ComponentCoupling):
         *Understanding the causes of microservice logical coupling: an exploratory study.*
         Proceedings of the 1st International Workshop on New Trends in Software Architecture, 2024.
 
-    :param G: A `DevComponentMapping` graph representing developer contributions to components.
-    :return: A `ComponentCoupling` graph where nodes represent components, and edge weights indicate
-             the level of logical coupling between them.
+    :param G: A `DevFileMapping` or `DevComponentMapping` graph.
     """
 
-    def __init__(self, G:DevComponentMapping):
+    def __init__(self, G:DevMappingABC):
         component_commits = defaultdict(set)
         components = G.components
+        network = G._network
         for component in components:
-            for _, _, data in G.edges(component, data=True):
+            for _, _, data in network.edges(component, data=True):
                 component_commits[component].update(data["commits"])
 
-        D = bipartite.generic_weighted_projected_graph(G, components, lambda G, u, v: len(component_commits[u] & component_commits[v]))
+        D = bipartite.generic_weighted_projected_graph(network, components, lambda _, u, v: len(component_commits[u] & component_commits[v]))
         super().__init__(D)
