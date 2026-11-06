@@ -11,33 +11,46 @@ __all__ = ["Node", "Developer", "File", "Component", "NodeJSONDecoder",
 
 
 class Node(ABC):
+    """Abstract class representaing a node in developer-file and developer-component mappings."""
 
     @classmethod
     @abstractmethod
     def NX_TYPE(cls) -> str:
+        """Return a str that must assign as node's 'type' in NetworkX objects."""
         ...
 
     def __init__(self, identity):
+        """Construct a Node from identity.
+
+        :param identity: The unique string representing the node, must be convertible with str() if not a sting itself.
+        """
         self._identity: str = str(identity)
         self._aliases: set[str] = set()
 
     @property
     @final
     def identity(self) -> str:
+        """A unique string representing the Node."""
         return self._identity
 
     @property
     @final
     def aliases(self) -> list[str]:
+        """Other identities associated with the Node."""
         return sorted(self._aliases)
 
     @final
     def add_alias(self, alias):
+        """Add another alias associated with this Node."""
         alias = str(alias)
         if alias != self.identity:
             self._aliases.add(alias)
 
     def absorb(self, other):
+        """Add 'other' Node's identity and aliases to own aliases.
+        Developers can only absorb Developers; Files can only absorb Files;
+        Components can absorb Components and Files.
+        """
         if type(self) is not type(other):
             raise TypeError("Cannot absorb nodes of different types")
 
@@ -71,12 +84,16 @@ class Node(ABC):
 
 
 class Component(Node):
+    """Node representing a software component."""
 
     @classmethod
     def NX_TYPE(cls) -> str:
         return "component"
 
     def absorb(self, other):
+        """When a Component absorbs a File, both the identity and all aliases are added to aliases.
+        If another Component is absorbed, only its aliases are merged.
+        """
         if isinstance(other, File):
             aliases = (
                     self._aliases
@@ -92,6 +109,7 @@ class Component(Node):
 
 
 class File(Component):
+    """Node representing a file."""
 
     @classmethod
     def NX_TYPE(cls) -> str:
@@ -100,18 +118,21 @@ class File(Component):
     absorb = Node.absorb
 
     def as_component(self) -> Component:
+        """Return a Component object with the same identity and aliases consisting of all File's aliases and identity."""
         new_comp = Component(self._identity)
         new_comp.absorb(self)
         return new_comp
 
 
 class Developer(Node):
+    """Node representing a developer."""
     @classmethod
     def NX_TYPE(cls) -> str:
         return "dev"
 
 
 class NodeJSONEncoder(JSONEncoder):
+    """JSON encoder for Node objects."""
 
     def default(self, o):
         if isinstance(o, (Developer, File)):
@@ -130,6 +151,7 @@ class NodeJSONEncoder(JSONEncoder):
 
 
 class NodeJSONDecoder(JSONDecoder):
+    """JSON decoder for Node objects."""
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, object_hook=self.object_hook, **kwargs)
@@ -156,43 +178,52 @@ class NodeJSONDecoder(JSONDecoder):
 
 
 class DeveloperFactory(ABC):
+    """Class that produces developers from commits."""
 
     @abstractmethod
     def get_developer(self, commit: Commit) -> Developer:
+        """Identify the Developer identity assigned to the given Commit."""
         ...
 
 
 class AuthorEmailFactory(DeveloperFactory):
+    """Developers are identified by author_email."""
     def get_developer(self, commit: Commit) -> Developer:
         return Developer(commit.author_email)
 
 
 class AuthorNameFactory(DeveloperFactory):
+    """Developers are identified by author_name."""
     def get_developer(self, commit: Commit) -> Developer:
         return Developer(commit.author_name)
 
 
 class CommitterEmailFactory(DeveloperFactory):
+    """Developers are identified by committer_email."""
     def get_developer(self, commit: Commit) -> Developer:
         return Developer(commit.committer_email)
 
 
 class CommitterNameFactory(DeveloperFactory):
+    """Developers are identified by committer_name."""
     def get_developer(self, commit: Commit) -> Developer:
         return Developer(commit.committer_name)
 
 
 class AuthorFactory(DeveloperFactory):
+    """Developers are identified by author_name and author_email."""
     def get_developer(self, commit: Commit) -> Developer:
         return Developer((commit.author_name, commit.author_email))
 
 
 class CommitterFactory(DeveloperFactory):
+    """Developers are identified by committer_name and committer_email."""
     def get_developer(self, commit: Commit) -> Developer:
         return Developer((commit.committer_name, commit.committer_email))
 
 
 class AuthorCommitterFactory(DeveloperFactory):
+    """Developers are identified by author_name, author_email, committer_name, and committer_email."""
     def get_developer(self, commit: Commit) -> Developer:
         return Developer((commit.author_name, commit.author_email,
                           commit.committer_name, commit.committer_email))
