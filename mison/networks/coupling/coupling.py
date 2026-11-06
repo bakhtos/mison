@@ -163,11 +163,25 @@ class OrganizationalCoupling(ComponentCoupling):
         super().__init__(D)
         self._harmonic_means = harmonic_means
 
+    def normalize(self) -> "NormalizedOrganizationalCoupling":
+        return NormalizedOrganizationalCoupling(self)
+
 
 class NormalizedOrganizationalCoupling(OrganizationalCoupling):
 
-    def __init__(self, G: DevMappingABC):
-        super().__init__(G)
+    def __init__(self, G: DevMappingABC | OrganizationalCoupling):
+        if isinstance(G, OrganizationalCoupling):
+            # Copy the existing graph without recalculating coupling.
+            ComponentCoupling.__init__(self, G)
+            self._harmonic_means = G._harmonic_means.copy()
+            if isinstance(G, NormalizedOrganizationalCoupling):
+                return
+        elif isinstance(G, DevMappingABC):
+            # Calculate organizational coupling from the mapping.
+            super().__init__(G)
+        else:
+            raise TypeError("Expected DevMappingABC or OrganizationalCoupling")
+
         for u, v, data in self.edges(data=True):
             denominator = self._harmonic_means[frozenset((u, v))]
             data["weight"] = (data["weight"] / denominator if denominator > 0 else 0.0)
