@@ -446,8 +446,8 @@ class DevFileMapping(DevMappingABC):
         self._commits_locked = True
 
 
-    def create_component_mapping(self, component_mapping: Mapping[File,Component|None] | Callable[[File],Component|None],
-                                 keep_null: bool = True) -> DevComponentMapping:
+    def apply_component_mapping(self, component_mapping: Mapping[File, Component | None] | Callable[[File], Component | None],
+                                keep_null: bool = True) -> DevComponentMapping:
 
         network = DevComponentMapping()
         network._network, network._nodes = copy.deepcopy(
