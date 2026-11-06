@@ -1,27 +1,80 @@
+from functools import cached_property
+
 from mison.networks import DevMappingABC
 from mison.miner import Commit
-from mison.networks.factories import NodeJSONEncoder, Component, File
+from mison.networks.factories import Component, File
+from mison.networks.collaboration import MisonGraph
 
 from collections import Counter, defaultdict
 from statistics import harmonic_mean
 from itertools import pairwise
-import json
 
-import networkx as nx
 from networkx import bipartite
 
 
 __all__ = ['OrganizationalCoupling', 'LogicalCoupling', 'ComponentCoupling']
 
-class ComponentCoupling(nx.Graph):
+class ComponentCoupling(MisonGraph):
     """Base class for component coupling networks."""
     def __init__(self, G):
         super().__init__(G)
+        self._avg_coupling = defaultdict(float)
 
-    def to_json(self, path):
-        net = nx.node_link_data(self, edges="edges")
-        with open(path, 'w', encoding='utf-8') as f:
-            json.dump(net, f, indent=4, cls=NodeJSONEncoder)
+    @cached_property
+    def average_coupling(self):
+        n = len(self.nodes)
+        if n < 2:
+            return {node: 0.0 for node in self.nodes}
+        avg_coupling = dict.fromkeys(self.nodes, 0.0)
+        for u, v, data in self.edges(data=True):
+            avg_coupling[u] += data["weight"]
+            avg_coupling[v] += data["weight"]
+        for k, v in avg_coupling.items():
+            self._avg_coupling[k] = v / (n-1)
+        return self._avg_coupling
+
+
+class LogicalCoupling(ComponentCoupling):
+    """
+    Calculate logical coupling between components from a `DevComponentMapping` graph.
+
+    This function constructs a `ComponentCoupling` network where components are considered
+    **logically coupled** if they have been modified in the same commit, following the
+    approach described in [1].
+
+    ### How Logical Coupling is Measured:
+    - **Nodes**: Components (microservices).
+    - **Edges**:An edge exists between two components if they share at least one contributing developer.
+    Its weight represents the number of commits in which both components were modified.
+    A weight of zero indicates shared developers without any co-modification.
+    - **Edge Weights**: The weight of an edge represents the **number of commits** in which
+      the corresponding pair of components was co-modified.
+
+    ### Important Considerations:
+    - **Not all commits that co-modify components induce logical coupling** [2].
+
+    ### References:
+    [1] d’Aragona, D. A., Pascarella, L., Janes, A., Lenarduzzi, V., & Taibi, D. (2023, March).
+        *Microservice logical coupling: A preliminary validation.*
+        2023 IEEE 20th International Conference on Software Architecture Companion (ICSA-C), pp. 81-85, IEEE.
+
+    [2] Amoroso d'Aragona, Dario, Xiaozhou Li, and Andrea Janes.
+        *Understanding the causes of microservice logical coupling: an exploratory study.*
+        Proceedings of the 1st International Workshop on New Trends in Software Architecture, 2024.
+
+    :param G: A `DevFileMapping` or `DevComponentMapping` graph.
+    """
+
+    def __init__(self, G:DevMappingABC):
+        component_commits = defaultdict(set)
+        components = G.components
+        network = G._network
+        for component in components:
+            for _, _, data in network.edges(component, data=True):
+                component_commits[component].update(data["commits"])
+
+        D = bipartite.generic_weighted_projected_graph(network, components, lambda _, u, v: len(component_commits[u] & component_commits[v]))
+        super().__init__(D)
 
 class OrganizationalCoupling(ComponentCoupling):
     """
@@ -96,54 +149,25 @@ class OrganizationalCoupling(ComponentCoupling):
                             contribution_weight = 1/(2*(n-1)) if n != 1 else 0.5
                             contribution_switch[(dev, frozenset([old_ms, new_ms]))] += contribution_weight
 
+        harmonic_means = defaultdict(float)
         def org_coupling(G, u, v):
             weight = 0.0
+            pair = frozenset((u, v))
             for dev in devs:
-                weight += contribution_switch.get((dev, frozenset([u, v])), 0.0) * harmonic_mean([contribution_value[(dev, u)], contribution_value[(dev, v)]])
+                harmonic = harmonic_mean([contribution_value[(dev, u)], contribution_value[(dev, v)]])
+                harmonic_means[pair] += harmonic
+                weight += contribution_switch.get((dev, pair), 0.0) * harmonic
             return weight
 
         D = bipartite.generic_weighted_projected_graph(network, components, org_coupling)
         super().__init__(D)
+        self._harmonic_means = harmonic_means
 
 
-class LogicalCoupling(ComponentCoupling):
-    """
-    Calculate logical coupling between components from a `DevComponentMapping` graph.
+class NormalizedOrganizationalCoupling(OrganizationalCoupling):
 
-    This function constructs a `ComponentCoupling` network where components are considered
-    **logically coupled** if they have been modified in the same commit, following the
-    approach described in [1].
-
-    ### How Logical Coupling is Measured:
-    - **Nodes**: Components (microservices).
-    - **Edges**:An edge exists between two components if they share at least one contributing developer.
-    Its weight represents the number of commits in which both components were modified.
-    A weight of zero indicates shared developers without any co-modification.
-    - **Edge Weights**: The weight of an edge represents the **number of commits** in which
-      the corresponding pair of components was co-modified.
-
-    ### Important Considerations:
-    - **Not all commits that co-modify components induce logical coupling** [2].
-
-    ### References:
-    [1] d’Aragona, D. A., Pascarella, L., Janes, A., Lenarduzzi, V., & Taibi, D. (2023, March).
-        *Microservice logical coupling: A preliminary validation.*
-        2023 IEEE 20th International Conference on Software Architecture Companion (ICSA-C), pp. 81-85, IEEE.
-
-    [2] Amoroso d'Aragona, Dario, Xiaozhou Li, and Andrea Janes.
-        *Understanding the causes of microservice logical coupling: an exploratory study.*
-        Proceedings of the 1st International Workshop on New Trends in Software Architecture, 2024.
-
-    :param G: A `DevFileMapping` or `DevComponentMapping` graph.
-    """
-
-    def __init__(self, G:DevMappingABC):
-        component_commits = defaultdict(set)
-        components = G.components
-        network = G._network
-        for component in components:
-            for _, _, data in network.edges(component, data=True):
-                component_commits[component].update(data["commits"])
-
-        D = bipartite.generic_weighted_projected_graph(network, components, lambda _, u, v: len(component_commits[u] & component_commits[v]))
-        super().__init__(D)
+    def __init__(self, G: DevMappingABC):
+        super().__init__(G)
+        for u, v, data in self.edges(data=True):
+            denominator = self._harmonic_means[frozenset((u, v))]
+            data["weight"] = (data["weight"] / denominator if denominator > 0 else 0.0)
