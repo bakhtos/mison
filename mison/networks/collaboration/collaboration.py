@@ -1,35 +1,10 @@
-from functools import cached_property
+from mison.networks import DevMappingABC, MisonGraph
 
-from mison.networks import DevMappingABC
-from mison.networks.factories import NodeJSONEncoder
-
-import json
-
-import networkx as nx
 import numpy as np
 from networkx.algorithms import bipartite
 
 
-__all__ = ["CountCollaboration", "CosineCollaboration", "DevCollaboration", "MisonGraph"]
-
-class MisonGraph(nx.Graph):
-    """Mison base class for representing collaboration and coupling graphs."""
-    def __init__(self, G):
-        super().__init__(G)
-        self._dict = {}
-
-    def to_json(self, path):
-        net = nx.node_link_data(self, edges="edges")
-        with open(path, 'w', encoding='utf-8') as f:
-            json.dump(net, f, indent=4, cls=NodeJSONEncoder)
-
-    @cached_property
-    def as_dict(self):
-        self._dict = {}
-        for u, v, data in self.edges(data=True):
-            self._dict[(u,v)] = data["weight"]
-            self._dict[(v,u)] = data["weight"]
-        return self._dict
+__all__ = ["CountCollaboration", "CosineCollaboration", "DevCollaboration"]
 
 
 class DevCollaboration(MisonGraph):

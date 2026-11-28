@@ -1,9 +1,7 @@
 from functools import cached_property
 
-from mison.networks import DevMappingABC
-from mison.miner import Commit
-from mison.networks.factories import Component, File
-from mison.networks.collaboration import MisonGraph
+from mison.networks import DevMappingABC, MisonGraph
+from mison.objects import Component, File, Commit
 
 from collections import Counter, defaultdict
 from statistics import harmonic_mean

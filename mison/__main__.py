@@ -1,4 +1,5 @@
-from .miner import GitMiner, GithubMiner, PydrillerMiner, CommitJSONEncoder, CommitJSONDecoder
+from .miner import GitMiner, GithubMiner, PydrillerMiner
+from mison.objects.json import CommitJSONEncoder, CommitJSONDecoder
 from .networks import DevFileMapping, DevComponentMapping
 from .networks.collaboration import CountCollaboration, CosineCollaboration
 from .networks.coupling import OrganizationalCoupling, LogicalCoupling

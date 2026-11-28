@@ -1,19 +1,18 @@
 import json
 
-import mison.networks
 ## Load already mined commits (requires CommitJSONDecoder)
-from mison.miner import CommitJSONDecoder
+from mison.objects.json import CommitJSONDecoder
 with open("eshop_commits.json", 'r') as f:
     data = json.load(f, cls=CommitJSONDecoder)
 
 
 ## Make the Dev to File network
 from mison.networks import DevFileMapping
-from mison.networks.factories import Developer
 file_network = DevFileMapping(data)
 
 
 ## Map developers
+from mison.objects import Developer
 with open("eshop_email_map.json", 'r') as f:
     email_map = json.load(f)
 
@@ -25,8 +24,8 @@ file_network.map_developers(developer_map, keep_null=True)
 ## Traces the renaming of files across commits (WARNING: experimental, can cause an infinite loop)
 file_network.map_renamed_files()
 
+from mison.objects import Component
 
-from mison.networks.factories import Component
 def eshop_component_mapping(filename):
     if filename is None:
         return None
@@ -68,6 +67,8 @@ norm_org_coupling = NormalizedOrganizationalCoupling(org_coupling)
 # norm_org_coupling = org_coupling.normalize()
 norm_org_coupling.to_json("eshop_comp_coupling_organizatonal_norm.json")
 
+from mison.objects.json import NodeJSONEncoder
+
 avg_logical = logical_coupling.average_coupling
 with open("eshop_comp_coupling_logical_avg.json", "w") as f:
     json.dump(
@@ -79,7 +80,7 @@ with open("eshop_comp_coupling_logical_avg.json", "w") as f:
             for component, weight in avg_logical.items()
         ],
         f,
-        cls=mison.networks.NodeJSONEncoder,
+        cls=NodeJSONEncoder,
         indent=4
     )
 
@@ -95,7 +96,7 @@ with open("eshop_comp_coupling_org_avg.json", "w") as f:
             for component, weight in avg_org.items()
         ],
         f,
-        cls=mison.networks.NodeJSONEncoder,
+        cls=NodeJSONEncoder,
         indent=4
     )
 
@@ -111,7 +112,7 @@ with open("eshop_comp_coupling_org_norm_avg.json", "w") as f:
             for component, weight in avg_org_norm.items()
         ],
         f,
-        cls=mison.networks.NodeJSONEncoder,
+        cls=NodeJSONEncoder,
         indent=4
     )
 

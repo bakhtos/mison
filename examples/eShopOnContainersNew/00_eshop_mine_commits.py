@@ -1,5 +1,6 @@
 # Mine commits corresponding to v3.0.0 of eShopOnContainers
-from mison.miner import PydrillerMiner, CommitJSONEncoder
+from mison.miner import PydrillerMiner
+from mison.objects.json import CommitJSONEncoder
 import json
 
 miner = PydrillerMiner(repo="https://github.com/M3SOulu/ECSA2024-eShopOnContainers")

@@ -1,7 +1,9 @@
 import copy
+import json
+from functools import cached_property
 
-from mison.miner import Commit
-from .factories import Node, Developer, Component, File, DeveloperFactory, AuthorEmailFactory
+from ..objects.factories import DeveloperFactory, AuthorEmailFactory
+from ..objects import Node, Component, File, Developer, Commit
 
 from collections.abc import Mapping
 from typing import Callable, Iterable
@@ -10,7 +12,9 @@ from abc import ABC
 import networkx as nx
 from pydriller import ModificationType
 
-__all__ = ['DevComponentMapping', 'DevFileMapping', 'DevMappingABC']
+__all__ = ['DevComponentMapping', 'DevFileMapping', 'DevMappingABC', 'MisonGraph']
+
+from ..objects.json import NodeJSONEncoder
 
 
 class DevMappingABC(ABC):
@@ -485,3 +489,23 @@ class DevFileMapping(DevMappingABC):
 
         network._map_nodes(node_mapping, keep_null=False)
         return network
+
+
+class MisonGraph(nx.Graph):
+    """Mison base class for representing collaboration and coupling graphs."""
+    def __init__(self, G):
+        super().__init__(G)
+        self._dict = {}
+
+    def to_json(self, path):
+        net = nx.node_link_data(self, edges="edges")
+        with open(path, 'w', encoding='utf-8') as f:
+            json.dump(net, f, indent=4, cls=NodeJSONEncoder)
+
+    @cached_property
+    def as_dict(self):
+        self._dict = {}
+        for u, v, data in self.edges(data=True):
+            self._dict[(u,v)] = data["weight"]
+            self._dict[(v,u)] = data["weight"]
+        return self._dict

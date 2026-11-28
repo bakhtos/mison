@@ -1,8 +1,6 @@
 from abc import ABC, abstractmethod
 from pathlib import Path
 from datetime import datetime
-from dataclasses import dataclass
-from json import JSONEncoder, JSONDecoder
 from typing import List, final
 from collections import deque
 import subprocess
@@ -11,102 +9,9 @@ from git import Repo, NULL_TREE
 from pydriller import Repository, ModificationType
 import requests
 
-__all__ = ['Commit', 'ModifiedFile', 'CommitJSONEncoder', 'CommitJSONDecoder',
-           'CommitMiner', 'GitMiner', 'PydrillerMiner', 'GithubMiner']
+__all__ = ['CommitMiner', 'GitMiner', 'PydrillerMiner', 'GithubMiner']
 
-
-@dataclass
-class ModifiedFile:
-    new_path: str
-    old_path: str
-    modification_type: ModificationType
-    additions: int = 0
-    deletions: int = 0
-    path: str = None
-
-    def __post_init__(self):
-        if self.path is None:
-            if self.modification_type == ModificationType.DELETE:
-                self.path = self.old_path
-            else:
-                self.path = self.new_path
-        if self.modification_type != ModificationType.RENAME:
-            self.old_path = None
-            self.new_path = None
-
-@dataclass
-class Commit:
-    sha: str
-    author_name: str
-    author_email: str
-    committer_name: str
-    committer_email: str
-    commit_date: datetime
-    modified_files: List[ModifiedFile]
-
-    def __hash__(self):
-        return hash(self.sha)
-
-
-class CommitJSONEncoder(JSONEncoder):
-    def default(self, o):
-        if isinstance(o, Commit):
-            d = {k: v for k, v in o.__dict__.items() if k != "modified_files"}
-            d["modified_files"] = [obj.__dict__ for obj in o.__dict__["modified_files"]]
-            return d
-        elif isinstance(o, datetime):
-            return o.isoformat()
-        elif isinstance(o, ModificationType):
-            match o:
-                case ModificationType.ADD:
-                    return "add"
-                case ModificationType.DELETE:
-                    return "delete"
-                case ModificationType.RENAME:
-                    return "rename"
-                case ModificationType.COPY:
-                    return "copy"
-                case ModificationType.MODIFY:
-                    return "modify"
-                case ModificationType.UNKNOWN:
-                    return "unknown"
-        elif isinstance(o, set):
-            return list(o)
-        else:
-            return super().default(o)
-
-
-class CommitJSONDecoder(JSONDecoder):
-    def __init__(self, *args, **kwargs):
-        super().__init__(object_hook=self.object_hook, *args, **kwargs)
-
-    def object_hook(self, obj):
-        if isinstance(obj, dict):
-            if "new_path" in obj:
-                match obj["modification_type"]:
-                    case "add":
-                        obj["modification_type"] = ModificationType.ADD
-                    case "delete":
-                        obj["modification_type"] = ModificationType.DELETE
-                    case "copy":
-                        obj["modification_type"] = ModificationType.COPY
-                    case "rename":
-                        obj["modification_type"] = ModificationType.RENAME
-                    case "modify":
-                        obj["modification_type"] = ModificationType.MODIFY
-                    case "unknown":
-                        obj["modification_type"] = ModificationType.UNKNOWN
-                return ModifiedFile(**obj)
-            elif "sha" in obj and "author_email" in obj:
-                obj["commit_date"] = datetime.fromisoformat(obj["commit_date"])
-                modified_files = [self.object_hook(item) for item in obj["modified_files"]]
-                obj["modified_files"] = modified_files
-                return Commit(**obj)
-            else:
-                return {key: self.object_hook(value) for key, value in obj.items()}
-        elif isinstance(obj, list):
-            return [self.object_hook(item) for item in obj]
-        return obj
+from mison.objects import ModifiedFile, Commit
 
 
 class CommitMiner(ABC):
