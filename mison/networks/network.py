@@ -256,20 +256,24 @@ class DevFileMapping(DevMappingABC):
         """
         Construct a mapping of developers committing to files.
 
-        This function generates a NetworkX graph (`DevFileMapping`) that represents the relationship between
+        This function generates a graph (`DevFileMapping`) that represents the relationship between
         developers and the files they have modified. The resulting graph consists of two types of nodes:
 
-        - **Developers** (`type="dev"`)
-        - **Files** (`type="component"`)
+        - **Developers**
+        - **Files**
 
         Edges between developers and files indicate that a developer has modified a particular file in at least
         one commit. Each edge includes a `"commits"` attribute, which is a list of `mison.miner.Commit` objects
         representing the commits where the developer changed the file.
 
         ### Graph Properties:
-        - **Nodes**: Each node has a `"type"` attribute set to either `"dev"` (developer) or `"component"` (file).
+        - **Nodes**: Each node is either a Developer or a Component (File).
         - **Edges**: An edge exists between a developer and a file if the developer has modified that file.
           The `"commits"` attribute on the edge contains the list of related commits.
+
+        A DeveloperFactory object is necessary to determine the Developer of a specific commit.
+        The DeveloperFactory.get_developer() method should return either the appropriate Developer object
+        or None if the developer cannot be determined and the commit should be skipped.
 
         :param commits: An Iterable, list of positional argument or a single instance of mison.miner.Commit objects
         :param developer_factory: Strategy used to derive developer identities from commit metadata. Defaults to AuthorEmailFactory.
@@ -307,7 +311,10 @@ class DevFileMapping(DevMappingABC):
             raise ValueError("Commits are locked, cannot add more commits!")
         if not isinstance(commit, Commit):
             raise TypeError(f"Expected Commit, got {type(commit).__name__}")
-        dev = self._canonical_node(self._factory.get_developer(commit))
+        dev = self._factory.get_developer(commit)
+        if dev is None:
+            return
+        dev = self._canonical_node(dev)
         self._network.add_node(dev)
         for file in commit.modified_files:
             file = self._canonical_node(File(file.path))
