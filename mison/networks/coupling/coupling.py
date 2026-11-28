@@ -12,7 +12,7 @@ from itertools import pairwise
 from networkx import bipartite
 
 
-__all__ = ['OrganizationalCoupling', 'LogicalCoupling', 'ComponentCoupling']
+__all__ = ['OrganizationalCoupling', 'LogicalCoupling', 'ComponentCoupling', 'NormalizedOrganizationalCoupling']
 
 class ComponentCoupling(MisonGraph):
     """Base class for component coupling networks."""
