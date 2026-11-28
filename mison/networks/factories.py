@@ -82,13 +82,16 @@ class Node(ABC):
     def __hash__(self):
         return hash((type(self), self._identity))
 
+    def __str__(self):
+        return f"{self.NX_TYPE()}({self._identity})"
+
 
 class Component(Node):
     """Node representing a software component."""
 
     @classmethod
     def NX_TYPE(cls) -> str:
-        return "component"
+        return "Component"
 
     def absorb(self, other):
         """When a Component absorbs a File, both the identity and all aliases are added to aliases.
@@ -113,7 +116,7 @@ class File(Component):
 
     @classmethod
     def NX_TYPE(cls) -> str:
-        return "file"
+        return "File"
 
     absorb = Node.absorb
 
@@ -128,7 +131,7 @@ class Developer(Node):
     """Node representing a developer."""
     @classmethod
     def NX_TYPE(cls) -> str:
-        return "dev"
+        return "Developer"
 
 
 class NodeJSONEncoder(JSONEncoder):
