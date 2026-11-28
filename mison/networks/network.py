@@ -96,9 +96,9 @@ class DevMappingABC(ABC):
         original_edges = {
             old_node: [
                 (neighbor, set(data["commits"]))
-                for neighbor, data in self._network.edges(
-                    canonical_sources[old_node], data=True
-                )
+                for neighbor, data in self._network[
+                    canonical_sources[old_node]
+                ].items()
             ]
             for old_node in replacements
             if canonical_sources[old_node] in self._network
