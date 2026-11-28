@@ -389,7 +389,7 @@ class DevFileMapping(DevMappingABC):
             for old_file in chain[:-1]:
                 node_mapping[old_file] = newest_file
 
-        self._map_nodes(node_mapping)
+        self._map_nodes(node_mapping, keep_null=True)
         self._commits_locked = True
         if len(file_to_chain) != 0:
             self._files_chained = True
