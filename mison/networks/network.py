@@ -33,7 +33,7 @@ class DevMappingABC(ABC):
 
     def add_node(self, node: Node):
         node = self._canonical_node(node)
-        self._network.add_node(node, type=node.NX_TYPE())
+        self._network.add_node(node)
 
     def remove_node(self, node: Node):
         self._network.remove_node(node)
@@ -125,7 +125,7 @@ class DevMappingABC(ABC):
 
             destination.absorb(source)
 
-            self._network.add_node(destination, type=destination.NX_TYPE())
+            self._network.add_node(destination)
 
             for neighbor, commits in original_edges.get(old_node, []):
                 if self._network.has_edge(destination, neighbor):
@@ -304,10 +304,10 @@ class DevFileMapping(DevMappingABC):
         if not isinstance(commit, Commit):
             raise TypeError(f"Expected Commit, got {type(commit).__name__}")
         dev = self._canonical_node(self._factory.get_developer(commit))
-        self._network.add_node(dev, type=dev.NX_TYPE())
+        self._network.add_node(dev)
         for file in commit.modified_files:
             file = self._canonical_node(File(file.path))
-            self._network.add_node(file, type=file.NX_TYPE())
+            self._network.add_node(file)
             if self._network.has_edge(dev, file):
                 self._network[dev][file]['commits'].add(commit)
             else:

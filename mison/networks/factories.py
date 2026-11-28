@@ -1,4 +1,5 @@
 from abc import ABC, abstractmethod
+from functools import cached_property
 from typing import final
 from json import JSONEncoder, JSONDecoder
 
@@ -13,11 +14,10 @@ __all__ = ["Node", "Developer", "File", "Component", "NodeJSONDecoder",
 class Node(ABC):
     """Abstract class representaing a node in developer-file and developer-component mappings."""
 
-    @classmethod
-    @abstractmethod
-    def NX_TYPE(cls) -> str:
-        """Return a str that must assign as node's 'type' in NetworkX objects."""
-        ...
+    @cached_property
+    def NODE_TYPE(self):
+        return type(self).__name__
+
 
     def __init__(self, identity):
         """Construct a Node from identity.
@@ -83,15 +83,11 @@ class Node(ABC):
         return hash((type(self), self._identity))
 
     def __str__(self):
-        return f"{self.NX_TYPE()}({self._identity})"
+        return f"{self.NODE_TYPE}({self._identity})"
 
 
 class Component(Node):
     """Node representing a software component."""
-
-    @classmethod
-    def NX_TYPE(cls) -> str:
-        return "Component"
 
     def absorb(self, other):
         """When a Component absorbs a File, both the identity and all aliases are added to aliases.
@@ -114,10 +110,6 @@ class Component(Node):
 class File(Component):
     """Node representing a file."""
 
-    @classmethod
-    def NX_TYPE(cls) -> str:
-        return "File"
-
     absorb = Node.absorb
 
     def as_component(self) -> Component:
@@ -129,9 +121,6 @@ class File(Component):
 
 class Developer(Node):
     """Node representing a developer."""
-    @classmethod
-    def NX_TYPE(cls) -> str:
-        return "Developer"
 
 
 class NodeJSONEncoder(JSONEncoder):
@@ -140,14 +129,14 @@ class NodeJSONEncoder(JSONEncoder):
     def default(self, o):
         if isinstance(o, (Developer, File)):
             return {
-                "id": o.identity,
-                "type": o.NX_TYPE(),
+                "identity": o.identity,
+                "type": o.NODE_TYPE,
                 "aliases": o.aliases
             }
         elif isinstance(o, Component):
             return {
-                "id": o.identity,
-                "type": o.NX_TYPE(),
+                "identity": o.identity,
+                "type": o.NODE_TYPE,
                 "files": o.aliases
             }
         return super().default(o)
@@ -162,17 +151,17 @@ class NodeJSONDecoder(JSONDecoder):
     def object_hook(self, obj):
         match obj.get("type"):
             case "dev":
-                node = Developer(obj["id"])
+                node = Developer(obj["identity"])
                 node._aliases = set(obj["aliases"])
                 return node
 
             case "file":
-                node = File(obj["id"])
+                node = File(obj["identity"])
                 node._aliases = set(obj["aliases"])
                 return node
 
             case "component":
-                node = Component(obj["id"])
+                node = Component(obj["identity"])
                 node._aliases = set(obj["files"])
                 return node
 
