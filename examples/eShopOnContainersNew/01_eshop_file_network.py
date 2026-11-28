@@ -31,11 +31,13 @@ from mison.networks.collaboration import CountCollaboration, CosineCollaboration
 # Count collaboration (Li et al.)
 count_collaboration_files = CountCollaboration(file_network)
 count_collaboration_files.to_json("eshop_file_collab_count.json")
+count_collaboration_files.to_csv("eshop_file_collab_count.csv")
 
 
 # Cosine similarity (Jermakovich et al.)
 cosine_collaboration_files = CosineCollaboration(file_network)
 cosine_collaboration_files.to_json("eshop_file_collab_cosine.json")
+cosine_collaboration_files.to_csv("eshop_file_collab_cosine.csv")
 
 
 

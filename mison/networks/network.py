@@ -1,4 +1,5 @@
 import copy
+import csv
 import json
 from functools import cached_property
 
@@ -508,6 +509,14 @@ class MisonGraph(nx.Graph):
         net = nx.node_link_data(self, edges="edges")
         with open(path, 'w', encoding='utf-8') as f:
             json.dump(net, f, indent=4, cls=NodeJSONEncoder)
+
+    def to_csv(self, path):
+        rows = [["a", "b", "weight"]]
+        for u, v, data in self.edges(data=True):
+            rows.append([u.identity, v.identity, data["weight"]])
+        with open(path, 'w', newline='') as f:
+            csvwriter = csv.writer(f, delimiter=',', quotechar='"')
+            csvwriter.writerows(rows)
 
     @cached_property
     def as_dict(self):
