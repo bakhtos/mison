@@ -59,7 +59,7 @@ class DevMappingABC(ABC):
     def remove_component(self, component: Component):
         self.remove_node(component)
 
-    def _map_nodes(self, node_mapping: Mapping[Node, Node | None], keep_null: bool = True):
+    def _map_nodes(self, node_mapping: Mapping[Node, Node | None], keep_null: bool):
         replacements = {}
         removals = set()
 
@@ -138,7 +138,7 @@ class DevMappingABC(ABC):
                     )
 
     def map_developers(self, developer_mapping: Mapping[Developer,Developer|None] | Callable[[Developer],Developer|None],
-                       keep_null: bool = True) -> None:
+                       keep_null: bool) -> None:
         """
         Remap developers in a DevComponentMapping.
 
@@ -195,7 +195,7 @@ class DevComponentMapping(DevMappingABC):
         super().__init__()
 
     def map_components(self, component_mapping: Mapping[Component,Component|None] | Callable[[Component],Component|None],
-                       keep_null: bool = True) -> None:
+                       keep_null: bool) -> None:
         """
         Remap components in a DevComponentMapping.
 
@@ -395,7 +395,7 @@ class DevFileMapping(DevMappingABC):
             self._files_chained = True
 
     def map_files(self, file_mapping: Mapping[File, File | None] | Callable[[File], File | None],
-                  keep_null: bool = True) -> None:
+                  keep_null: bool) -> None:
         """
         Remap files in a DevFileMapping.
 
@@ -447,7 +447,7 @@ class DevFileMapping(DevMappingABC):
 
 
     def apply_component_mapping(self, component_mapping: Mapping[File, Component | None] | Callable[[File], Component | None],
-                                keep_null: bool = True) -> DevComponentMapping:
+                                keep_null: bool) -> DevComponentMapping:
 
         network = DevComponentMapping()
         network._network, network._nodes = copy.deepcopy(
