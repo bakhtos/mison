@@ -12,6 +12,7 @@ import requests
 __all__ = ['CommitMiner', 'GitMiner', 'PydrillerMiner', 'GithubMiner']
 
 from mison.objects import ModifiedFile, Commit
+import logging
 
 
 class CommitMiner(ABC):
@@ -49,6 +50,8 @@ class GitMiner(CommitMiner):
         self._repo_obj = Repo(repo)
         self._skip_merge_commits = skip_merge_commits
         self._start_commit = start_commit
+        self._logger = logging.getLogger(f"mison.miner.{type(self).__name__}")
+        self._logger.info(f"Initiliazed repository {repo}.")
 
     def mine_commits(self) -> List[Commit]:
         commits: List[Commit] = []
@@ -57,11 +60,12 @@ class GitMiner(CommitMiner):
             start_commit = self._repo_obj.head.commit
         else:
             start_commit = self._repo_obj.commit(self._start_commit)
+        self._logger.info("Starting mining commits...")
         queue = deque([start_commit])
 
         while queue:
             commit = queue.popleft()
-            print(f"Processing {commit.hexsha}")
+            self._logger.info(f"Processing {commit.hexsha}")
             if commit.hexsha in visited: continue
             visited.add(commit.hexsha)
 
@@ -70,7 +74,9 @@ class GitMiner(CommitMiner):
                 queue.append(parent)
 
             # Skip merge commits (more than one parent)
-            if self._skip_merge_commits and len(commit.parents) > 1: continue
+            if self._skip_merge_commits and len(commit.parents) > 1:
+                self._logger.info(f"Skipping merge commit {commit.hexsha}")
+                continue
 
             modified_files: List[ModifiedFile] = []
 
@@ -132,7 +138,7 @@ class GitMiner(CommitMiner):
                     modified_files=modified_files,
                 )
             )
-
+        self._logger.info("Finished mining commits.")
         return commits
 
 
@@ -148,13 +154,16 @@ class PydrillerMiner(CommitMiner):
 
         super().__init__(repo)
         self._pydriller_kwargs = {k: v for k, v in kwargs.items() if v is not None}
+        self._logger = logging.getLogger(f"mison.miner.{type(self).__name__}")
+        self._logger.info(f"Initiliazed repository {repo}.")
 
     def mine_commits(self) -> List[Commit]:
         data = []
 
+        self._logger.info("Starting mining commits...")
         for commit in Repository(self._repo, **self._pydriller_kwargs).traverse_commits():
             modified_files = []
-            print(f"Processing {commit.hash}")
+            self._logger.info(f"Processing {commit.hash}")
             for file in commit.modified_files:
                 new_path = None if file.new_path is None else f"{commit.project_name}/{Path(file.new_path).as_posix()}"
                 old_path = None if file.old_path is None else f"{commit.project_name}/{Path(file.old_path).as_posix()}"
@@ -165,6 +174,7 @@ class PydrillerMiner(CommitMiner):
                                committer_name=commit.committer.name, committer_email=commit.committer.email.lower(),
                                commit_date=commit.committer_date, modified_files=modified_files))
 
+        self._logger.info("Finished mining commits.")
         return data
 
 
@@ -182,6 +192,8 @@ class GithubMiner(CommitMiner):
         self._per_page = per_page
         owner_repo = repo.removeprefix('https://github.com/')
         self._owner, self._repo_name = owner_repo.split('/')
+        self._logger = logging.getLogger(f"mison.miner.{type(self).__name__}")
+        self._logger.info(f"Initiliazed repository {repo}.")
 
     def mine_commits(self) -> List[Commit]:
         project_commits_query = f"https://api.github.com/repos/{self._owner}/{self._repo_name}/commits"
@@ -191,6 +203,7 @@ class GithubMiner(CommitMiner):
         commits_data = []
         page = 1
 
+        self._logger.info("Starting mining commits...")
         while True:
             params['page'] = page
             response = requests.get(project_commits_query, headers=headers, params=params)
@@ -201,7 +214,7 @@ class GithubMiner(CommitMiner):
 
             for item in project_commits_data:
                 commit_sha = item['sha']
-                print(f"Processing {commit_sha}")
+                self._logger.info(f"Processing {commit_sha}")
                 author_name: str = item.get('commit', {}).get('author', {}).get('name', None)
                 author_email: str = item.get('commit', {}).get('author', {}).get('email', None)
                 committer_name: str = item.get('commit', {}).get('committer', {}).get('name', None)
@@ -254,4 +267,5 @@ class GithubMiner(CommitMiner):
 
             page += 1
 
+        self._logger.info("Finished mining commits.")
         return commits_data

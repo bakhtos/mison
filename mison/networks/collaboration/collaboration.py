@@ -2,6 +2,7 @@ from mison.networks import DevMappingABC, MisonGraph
 
 import numpy as np
 from networkx.algorithms import bipartite
+import logging
 
 
 __all__ = ["CountCollaboration", "CosineCollaboration", "DevCollaboration"]
@@ -11,6 +12,7 @@ class DevCollaboration(MisonGraph):
     """Base class for developer collaboration networks."""
     def __init__(self, G):
         super().__init__(G)
+        self._logger = logging.getLogger(f"mison.network.{type(self).__name__}")
 
 
 class CountCollaboration(DevCollaboration):
@@ -36,8 +38,12 @@ class CountCollaboration(DevCollaboration):
     :param G: A `DevFileMapping` or `DevComponentMapping` graph.
     """
     def __init__(self, G: DevMappingABC):
+        self._logger = logging.getLogger(f"mison.network.{type(self).__name__}")
+        self._logger.info(f"Initiliazing {type(self).__name__} network from {type(G).__name__}...")
         D = bipartite.weighted_projected_graph(G._network, nodes=G.devs, ratio=False)
         super().__init__(D)
+        self._logger = logging.getLogger(f"mison.network.{type(self).__name__}")
+        self._logger.info(f"Finished initiliazing {type(self).__name__} network.")
 
 class CosineCollaboration(DevCollaboration):
     """
@@ -82,6 +88,8 @@ class CosineCollaboration(DevCollaboration):
     :param G: A `DevFileMapping` or `DevComponentMapping` object.
     """
     def __init__(self, G: DevMappingABC):
+        self._logger = logging.getLogger(f"mison.network.{type(self).__name__}")
+        self._logger.info(f"Initiliazing {type(self).__name__} network from {type(G).__name__}...")
         network = G._network
 
         devs = sorted(G.devs)
@@ -115,4 +123,8 @@ class CosineCollaboration(DevCollaboration):
 
         D = bipartite.generic_weighted_projected_graph(network, devs, lambda _, u, v: float(
             similarity_matrix[indexed_devs[u], indexed_devs[v]]))
+
         super().__init__(D)
+
+        self._logger = logging.getLogger(f"mison.network.{type(self).__name__}")
+        self._logger.info(f"Finished initiliazing {type(self).__name__} network.")

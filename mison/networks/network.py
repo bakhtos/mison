@@ -17,10 +17,13 @@ __all__ = ['DevComponentMapping', 'DevFileMapping', 'DevMappingABC', 'MisonGraph
 
 from ..objects.json import NodeJSONEncoder
 
+import logging
+logger = logging.getLogger("mison.network")
 
 class DevMappingABC(ABC):
 
     def __init__(self):
+        self._logger = logging.getLogger(f"mison.network.{type(self).__name__}")
         self._network = nx.Graph()
         self._nodes: dict[Node, Node] = {}
 
@@ -39,10 +42,12 @@ class DevMappingABC(ABC):
     def add_node(self, node: Node):
         node = self._canonical_node(node)
         self._network.add_node(node)
+        self._logger.info(f"{node} added.")
 
     def remove_node(self, node: Node):
         self._network.remove_node(node)
         self._nodes.pop(node, None)
+        self._logger.info(f"{node} removed.")
 
     @property
     def devs(self) -> set[Developer]:
@@ -126,6 +131,7 @@ class DevMappingABC(ABC):
 
         # Merge aliases and transfer edges.
         for old_node, destination in canonical_destinations.items():
+            self._logger.info(f"Mapping {old_node} to {destination}")
             source = canonical_sources[old_node]
 
             destination.absorb(source)
@@ -179,6 +185,7 @@ class DevMappingABC(ABC):
                 "developer_mapping must be a Mapping or Callable"
             )
 
+        self._logger.info("Mapping developers with the user-provided mapping...")
         node_mapping = {}
 
         for dev in self.devs:
@@ -191,13 +198,16 @@ class DevMappingABC(ABC):
 
             node_mapping[dev] = new_dev
 
+        self._logger.info(f"Total of {len(node_mapping)} developers in the provided mapping...")
         self._map_nodes(node_mapping, keep_null=keep_null)
+        self._logger.info("Finished mapping the developers.")
 
 
 class DevComponentMapping(DevMappingABC):
 
     def __init__(self):
         super().__init__()
+        self._logger = logging.getLogger(f"mison.network.{type(self).__name__}")
 
     def map_components(self, component_mapping: Mapping[Component,Component|None] | Callable[[Component],Component|None],
                        keep_null: bool) -> None:
@@ -236,6 +246,7 @@ class DevComponentMapping(DevMappingABC):
                 "component_mapping must be a Mapping or Callable"
             )
 
+        self._logger.info("Mapping components with the user-provided mapping...")
         node_mapping = {}
 
         for comp in self.components:
@@ -248,7 +259,9 @@ class DevComponentMapping(DevMappingABC):
 
             node_mapping[comp] = new_comp
 
+        self._logger.info(f"Total of {len(node_mapping)} components in the provided mapping...")
         self._map_nodes(node_mapping, keep_null=keep_null)
+        self._logger.info("Finished mapping the components.")
 
 
 class DevFileMapping(DevMappingABC):
@@ -280,16 +293,19 @@ class DevFileMapping(DevMappingABC):
         :param developer_factory: Strategy used to derive developer identities from commit metadata. Defaults to AuthorEmailFactory.
         """
         super().__init__()
+        self._logger = logging.getLogger(f"mison.network.{type(self).__name__}")
 
         self._commits_locked = False
         self._files_chained = False
         self._factory = developer_factory
+        self._logger.info(f"DevFileMapping object instantiated with {len(commits)} commits and developer factory {type(developer_factory).__name__}.")
         if len(commits) > 0:
             self.add_commits(*commits)
 
     def add_commits(self, *commits):
         if self._commits_locked:
             raise ValueError("Commits are locked, cannot add more commits!")
+        self._logger.info(f"Processing {len(commits)} commits...")
         # If only one argument is passed
         if len(commits) == 1:
             obj = commits[0]
@@ -312,10 +328,14 @@ class DevFileMapping(DevMappingABC):
             raise ValueError("Commits are locked, cannot add more commits!")
         if not isinstance(commit, Commit):
             raise TypeError(f"Expected Commit, got {type(commit).__name__}")
+        ssha = commit.sha
+        self._logger.info(f"Processing commit {ssha}...")
         dev = self._factory.get_developer(commit)
         if dev is None:
+            self._logger.info(f"DeveloperFactory return None for commit {ssha}")
             return
         dev = self._canonical_node(dev)
+        self._logger.info(f"Commit {ssha} mapped to {dev}")
         self._network.add_node(dev)
         for file in commit.modified_files:
             file = self._canonical_node(File(file.path))
@@ -363,6 +383,7 @@ class DevFileMapping(DevMappingABC):
         """
         if self._files_chained:
             raise ValueError("Renamed files have already been mapped!")
+        self._logger.info("Remapping renamed files...")
         file_to_chain = dict()
         commits = set()
         for _, _, data in self._network.edges.data(data="commits"):
@@ -401,10 +422,12 @@ class DevFileMapping(DevMappingABC):
             for old_file in chain[:-1]:
                 node_mapping[old_file] = newest_file
 
+        self._logger.info(f"Total of {len(node_mapping)} files in the provided mapping...")
         self._map_nodes(node_mapping, keep_null=True)
         self._commits_locked = True
         if len(file_to_chain) != 0:
             self._files_chained = True
+        self._logger.info("Finished mapping renamed files; commits are now locked.")
 
     def map_files(self, file_mapping: Mapping[File, File | None] | Callable[[File], File | None],
                   keep_null: bool) -> None:
@@ -442,6 +465,7 @@ class DevFileMapping(DevMappingABC):
                 "file_mapping must be a Mapping or Callable"
             )
 
+        self._logger.info("Mapping files with the user-provided mapping...")
         node_mapping = {}
 
         for file in self.files:
@@ -454,8 +478,10 @@ class DevFileMapping(DevMappingABC):
 
             node_mapping[file] = new_file
 
+        self._logger.info(f"Total of {len(node_mapping)} files in the provided mapping...")
         self._map_nodes(node_mapping, keep_null=keep_null)
         self._commits_locked = True
+        self._logger.info("Finished mapping the files; commits are now locked.")
 
 
     def apply_component_mapping(self, component_mapping: Mapping[File, Component | None] | Callable[[File], Component | None],
@@ -477,7 +503,8 @@ class DevFileMapping(DevMappingABC):
             raise ValueError(
                 "component_mapping must be a Mapping or Callable"
             )
-
+        self._logger.info("Instantiated a DevComponentMapping.")
+        self._logger.info("Mapping files to components with the user-provided mapping...")
         node_mapping = {}
 
         for file in self.files:
@@ -495,7 +522,9 @@ class DevFileMapping(DevMappingABC):
 
             node_mapping[file] = new_comp
 
+        self._logger.info(f"Total of {len(node_mapping)} files in the provided mapping...")
         network._map_nodes(node_mapping, keep_null=False)
+        self._logger.info("Finished mapping the files to components; DevComponentMapping is returned.")
         return network
 
 
@@ -503,12 +532,14 @@ class MisonGraph(nx.Graph):
     """Mison base class for representing collaboration and coupling graphs."""
     def __init__(self, G):
         super().__init__(G)
+        self._logger = logging.getLogger(f"mison.network.{type(self).__name__}")
         self._dict = {}
 
     def to_json(self, path):
         net = nx.node_link_data(self, edges="edges")
         with open(path, 'w', encoding='utf-8') as f:
             json.dump(net, f, indent=4, cls=NodeJSONEncoder)
+        self._logger.info(f"Saved {self} as JSON to {path}.")
 
     def to_csv(self, path):
         rows = [["a", "b", "weight"]]
@@ -517,6 +548,7 @@ class MisonGraph(nx.Graph):
         with open(path, 'w', newline='') as f:
             csvwriter = csv.writer(f, delimiter=',', quotechar='"')
             csvwriter.writerows(rows)
+        self._logger.info(f"Saved {self} as CSV to {path}.")
 
     @cached_property
     def as_dict(self):

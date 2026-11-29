@@ -8,6 +8,7 @@ from statistics import harmonic_mean
 from itertools import pairwise
 
 from networkx import bipartite
+import logging
 
 
 __all__ = ['OrganizationalCoupling', 'LogicalCoupling', 'ComponentCoupling', 'NormalizedOrganizationalCoupling']
@@ -17,6 +18,7 @@ class ComponentCoupling(MisonGraph):
     def __init__(self, G):
         super().__init__(G)
         self._avg_coupling = defaultdict(float)
+        self._logger = logging.getLogger(f"mison.network.{type(self).__name__}")
 
     @cached_property
     def average_coupling(self):
@@ -64,6 +66,8 @@ class LogicalCoupling(ComponentCoupling):
     """
 
     def __init__(self, G:DevMappingABC):
+        self._logger = logging.getLogger(f"mison.network.{type(self).__name__}")
+        self._logger.info(f"Initiliazing {type(self).__name__} network from {type(G).__name__}...")
         component_commits = defaultdict(set)
         components = G.components
         network = G._network
@@ -73,6 +77,8 @@ class LogicalCoupling(ComponentCoupling):
 
         D = bipartite.generic_weighted_projected_graph(network, components, lambda _, u, v: len(component_commits[u] & component_commits[v]))
         super().__init__(D)
+        self._logger = logging.getLogger(f"mison.network.{type(self).__name__}")
+        self._logger.info(f"Finished initiliazing {type(self).__name__} network.")
 
 class OrganizationalCoupling(ComponentCoupling):
     """
@@ -108,6 +114,8 @@ class OrganizationalCoupling(ComponentCoupling):
     """
 
     def __init__(self, G: DevMappingABC):
+        self._logger = logging.getLogger(f"mison.network.{type(self).__name__}")
+        self._logger.info(f"Initiliazing {type(self).__name__} network from {type(G).__name__}...")
         network = G._network
         devs, components = G.devs, G.components
         contribution_switch = defaultdict(float)  # Contributions switches between two components done by dev
@@ -160,6 +168,8 @@ class OrganizationalCoupling(ComponentCoupling):
         D = bipartite.generic_weighted_projected_graph(network, components, org_coupling)
         super().__init__(D)
         self._harmonic_means = harmonic_means
+        self._logger = logging.getLogger(f"mison.network.{type(self).__name__}")
+        self._logger.info(f"Finished initiliazing {type(self).__name__} network.")
 
     def normalize(self) -> "NormalizedOrganizationalCoupling":
         return NormalizedOrganizationalCoupling(self)
@@ -168,6 +178,8 @@ class OrganizationalCoupling(ComponentCoupling):
 class NormalizedOrganizationalCoupling(OrganizationalCoupling):
 
     def __init__(self, G: DevMappingABC | OrganizationalCoupling):
+        self._logger = logging.getLogger(f"mison.network.{type(self).__name__}")
+        self._logger.info(f"Initiliazing {type(self).__name__} network from {type(G).__name__}...")
         if isinstance(G, OrganizationalCoupling):
             # Copy the existing graph without recalculating coupling.
             ComponentCoupling.__init__(self, G)
@@ -183,3 +195,5 @@ class NormalizedOrganizationalCoupling(OrganizationalCoupling):
         for u, v, data in self.edges(data=True):
             denominator = self._harmonic_means[frozenset((u, v))]
             data["weight"] = (data["weight"] / denominator if denominator > 0 else 0.0)
+        self._logger = logging.getLogger(f"mison.network.{type(self).__name__}")
+        self._logger.info(f"Finished initiliazing {type(self).__name__} network.")
