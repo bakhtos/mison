@@ -102,7 +102,7 @@ def main_network(args):
             raise ValueError("--component-mapping must be a .py or .json file")
     G = DevFileMapping(data)
     savefile = Path(args.commit_json).with_suffix("")
-    if args.rename_mapping:
+    if args.track_rename:
         G.map_renamed_files()
     if args.developer_mapping is not None:
         G.map_developers(dev_mapping, keep_null=args.dev_keep_null)
@@ -187,7 +187,7 @@ def configure_miner_parser(subparsers):
     )
 
     pydriller.add_argument(
-        "--since",
+        "--from-date",
         metavar="ISO DATE",
         type=datetime.datetime.fromisoformat,
         help="Only analyze commits after this date (ISO format)"
@@ -206,7 +206,7 @@ def configure_miner_parser(subparsers):
     )
 
     pydriller.add_argument(
-        "--to",
+        "--to-date",
         metavar="ISO DATE",
         type=datetime.datetime.fromisoformat,
         help="Only analyze commits up to this date (ISO format)"
@@ -322,7 +322,7 @@ def configure_analyzer_parser(subparsers):
     )
 
     network.add_argument(
-        "--rename-mapping",
+        "--track-rename",
         action="store_true",
         help="Merge renamed files to the newest filename"
     )
@@ -337,12 +337,26 @@ def configure_analyzer_parser(subparsers):
     )
 
     network.add_argument(
+        "--dev-keep-null",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="Whether to retain unmapped developers"
+    )
+
+    network.add_argument(
         "--component-mapping",
         help=(
             "Python file defining a component_mapping function, "
             "or a JSON object mapping file paths to "
             "component identities or None"
         )
+    )
+
+    network.add_argument(
+        "--comp-keep-null",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="Whether to retain unmapped files"
     )
 
     network.add_argument(
@@ -363,20 +377,6 @@ def configure_analyzer_parser(subparsers):
         nargs="+",
         default=[],
         help="Compute component coupling"
-    )
-
-    network.add_argument(
-        "--dev-keep-null",
-        action=argparse.BooleanOptionalAction,
-        default=None,
-        help="Whether to retain unmapped developers"
-    )
-
-    network.add_argument(
-        "--comp-keep-null",
-        action=argparse.BooleanOptionalAction,
-        default=None,
-        help="Whether to retain unmapped files"
     )
 
     network.set_defaults(func=main_network)
