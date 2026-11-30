@@ -9,6 +9,6 @@ with open("eshop_commits.json", 'w') as f:
     json.dump(data, f, cls=CommitJSONEncoder, indent=4)
 
 # CLI equivalent:
-# mison commit --backend pydriller --repo https://github.com/M3SOulu/ECSA2024-eShopOnContainers
-# --commit_json eshop_commits.json
+# mison miner pydriller --repo https://github.com/M3SOulu/ECSA2024-eShopOnContainers\
+# --out eshop_commits.json
 

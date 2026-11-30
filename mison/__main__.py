@@ -87,7 +87,7 @@ def main_network(args):
                     for k, v in dev_mapping.items()
                 }
         else:
-            raise ValueError("--developer_mapping must be a .py or .json file")
+            raise ValueError("--developer-mapping must be a .py or .json file")
     if args.component_mapping is not None:
         if args.component_mapping.endswith(".py"):
             comp_mapping = import_mapping(args.component_mapping, "component_mapping")
@@ -99,7 +99,7 @@ def main_network(args):
                     for k, v in comp_mapping.items()
                 }
         else:
-            raise ValueError("--component_mapping must be a .py or .json file")
+            raise ValueError("--component-mapping must be a .py or .json file")
     G = DevFileMapping(data)
     savefile = Path(args.commit_json).with_suffix("")
     if args.rename_mapping:
@@ -117,131 +117,301 @@ def main_network(args):
     if "organizational" in args.coupling:
         D = OrganizationalCoupling(G)
         D.to_json(f"{savefile}_coupling_organizational.json")
-        if "norm_organizational" in args.coupling:
+        if "norm-organizational" in args.coupling:
             D = D.normalize()
             D.to_json(f"{savefile}_coupling_organizational_norm.json")
-    elif "norm_organizational" in args.coupling:
+    elif "norm-organizational" in args.coupling:
         D = NormalizedOrganizationalCoupling(G)
         D.to_json(f"{savefile}_coupling_organizational_norm.json")
     if "logical" in args.coupling:
         D = LogicalCoupling(G)
         D.to_json(f"{savefile}_coupling_logical.json")
 
+def configure_miner_parser(subparsers):
 
-def main():
+    miner = subparsers.add_parser(
+        "miner",
+        help="Mine commits of a repository"
+    )
 
-    if len(sys.argv) == 1:
-            sys.argv.append('-h')
+    backends = miner.add_subparsers(
+        dest="backend",
+        required=True,
+        help="Available commit mining backends"
+    )
 
-    # Main parser
-    parser = argparse.ArgumentParser(description='MiSON - MicroService Organisational Network miner',
-                                     prog="MiSON")
+    # Common parameters shared by all mining backends.
+    common = argparse.ArgumentParser(add_help=False)
 
-    # Common commit parameters
-    commit = argparse.ArgumentParser(description='Mine commits of a repository with PyDriller', add_help=False)
-    commit.add_argument('--repo', type=str, required=True, help='Path to the repository (local path or URL)')
-    commit.add_argument('--backend', choices=['git', 'pydriller', 'github'], required=True, help='Available backends for commit mining')
-    commit.add_argument('--out', type=str, required=True,
-                            help='Output path for the JSON file of mined commits')
+    common.add_argument(
+        "--repo",
+        metavar="REPOSITORY",
+        required=True,
+        help="Path to the repository (local path or URL)"
+    )
 
-    # Parameters for git miner
-    git = commit.add_argument_group('Git backend parameters', 'Parameters for mining commits with GitPython backend')
-    git.add_argument('--start_commit', required=False, type=str,
-                     help="Start traversing history from this commit towards its parents recursively")
-    git.add_argument('--skip_merge_commits', action='store_true',
-                     help="If set, git miner will ignore merge commits (commits with more than 1 parent)")
+    common.add_argument(
+        "--out",
+        metavar="OUTPUT JSON",
+        required=True,
+        help="Output path for the JSON file of mined commits"
+    )
 
-    # Filters for PyDriller
-    pydriller = commit.add_argument_group('PyDriller backend parameters', 'Parameters for mining commits with PyDriller backend')
-    # FROM
-    pydriller.add_argument('--since', required=False, type=datetime.datetime.fromisoformat,
-                        help='Only commits after this date (ISO format) will be analyzed (converted to datetime object)')
-    pydriller.add_argument('--from_commit', required=False, type=str,
-                        help='Only commits after this commit hash will be analyzed')
-    pydriller.add_argument('--from_tag', required=False, type=str, help='Only commits after this commit tag will be analyzed')
-    # TO
-    pydriller.add_argument('--to', required=False, type=datetime.datetime.fromisoformat,
-                      help='Only commits up to this date (ISO format) will be analyzed (converted to datetime object)')
-    pydriller.add_argument('--to_commit', required=False, type=str, help='Only commits up to this commit hash will be analyzed')
-    pydriller.add_argument('--to_tag', required=False, type=str, help='Only commits up to this commit tag will be analyzed')
-    # Filters
-    pydriller.add_argument('--order', required=False, choices=['date-order', 'author-date-order', 'topo-order', 'reverse'])
-    pydriller.add_argument('--only_in_branch', required=False, type=str,
-                           help='Only analyses commits that belong to this branch')
-    pydriller.add_argument('--only_no_merge', required=False, action='store_true',
-                           help='Only analyses commits that are not merge commits')
-    pydriller.add_argument('--only_authors', required=False, nargs='*',
-                           help='Only analyses commits that are made by these authors')
-    pydriller.add_argument('--only_commits', required=False, nargs='*', help='Only these commits will be analyzed')
-    pydriller.add_argument('--only_releases', required=False, action='store_true',
-                           help='Only commits that are tagged (“release” is a term of GitHub, does not actually exist in Git)')
-    pydriller.add_argument('--filepath', required=False, type=str,
-                           help='Only commits that modified this file will be analyzed')
-    pydriller.add_argument('--only_modifications_with_file_types', required=False, nargs='*',
-                           help='Only analyses commits in which at least one modification was done in that file type')
+    # Git backend.
+    git = backends.add_parser(
+        "git",
+        parents=[common],
+        help="Mine commits using GitPython"
+    )
 
-    # Parameters for GitHub API
-    github = commit.add_argument_group('GitHub backend parameters', 'Parameters for mining commits with GitHub backend')
-    github.add_argument('--github_token', default=None, required=False, help='GitHub API token for mining data.'
-                                                                             'Can also be provided as env. GITHUB_TOKEN')
-    github.add_argument('--per_page', type=int, default=100, help='How many commits per page request from GitHub API')
+    git.add_argument(
+        "--start-commit",
+        metavar="COMMIT",
+        help="Start traversing history from this commit "
+             "towards its parents recursively"
+    )
 
-    # Network parameters
-    network = argparse.ArgumentParser(description='Construct a developer network from a commit table', add_help=False)
-    network.add_argument('commit_json', type=str, help='Path to the JSON file of mined commits')
-    network.add_argument('--rename_mapping', action='store_true', help='If set, merge renamed files to the newest file name')
-    network.add_argument('--developer_mapping', type=str, required=False,
-                        help='File to import developer mapping from. Can be a .py file which defines '
-                             "a top-level function 'developer_mapping'"
-                             "or a .json file with a dictionary whose keys and values are passed to Developer() constructor")
-    network.add_argument('--component_mapping', type=str, required=False,
-                         help='File to import component mapping from. Can be a .py file which defines '
-                              "a top-level function 'component_mapping'"
-                              "or a .json file with a dictionary whose keys are passed to File() constructor and values to Component() constructor")
-    network.add_argument('--collaboration', choices=['count', 'cosine'], nargs='+', default=[], required=False, help='Compute the developer collaboration')
-    network.add_argument('--coupling', choices=['organizational', 'logical', 'norm_organizational'], nargs='+', default=[], required=False, help='Compute the component coupling')
+    git.add_argument(
+        "--skip-merge-commits",
+        action="store_true",
+        help="Ignore commits with more than one parent"
+    )
+
+    git.set_defaults(func=main_commit)
+
+    # PyDriller backend.
+    pydriller = backends.add_parser(
+        "pydriller",
+        parents=[common],
+        help="Mine commits using PyDriller"
+    )
+
+    pydriller.add_argument(
+        "--since",
+        metavar="ISO DATE",
+        type=datetime.datetime.fromisoformat,
+        help="Only analyze commits after this date (ISO format)"
+    )
+
+    pydriller.add_argument(
+        "--from-commit",
+        metavar="COMMIT",
+        help="Only analyze commits after this commit hash"
+    )
+
+    pydriller.add_argument(
+        "--from-tag",
+        metavar="TAG",
+        help="Only analyze commits after this commit tag"
+    )
+
+    pydriller.add_argument(
+        "--to",
+        metavar="ISO DATE",
+        type=datetime.datetime.fromisoformat,
+        help="Only analyze commits up to this date (ISO format)"
+    )
+
+    pydriller.add_argument(
+        "--to-commit",
+        metavar="COMMIT",
+        help="Only analyze commits up to this commit hash"
+    )
+
+    pydriller.add_argument(
+        "--to-tag",
+        metavar="TAG",
+        help="Only analyze commits up to this commit tag"
+    )
+
+    pydriller.add_argument(
+        "--order",
+        choices=[
+            "date-order",
+            "author-date-order",
+            "topo-order",
+            "reverse"
+        ],
+        help="PyDriller traversal order"
+    )
+
+    pydriller.add_argument(
+        "--only-in-branch",
+        metavar="BRANCH",
+        help="Only analyze commits belonging to this branch"
+    )
+
+    pydriller.add_argument(
+        "--only-no-merge",
+        action="store_true",
+        help="Exclude merge commits"
+    )
+
+    pydriller.add_argument(
+        "--only-authors",
+        metavar="AUTHOR",
+        nargs="+",
+        help="Only analyze commits made by these authors"
+    )
+
+    pydriller.add_argument(
+        "--only-commits",
+        metavar="COMMIT",
+        nargs="+",
+        help="Only analyze these commits"
+    )
+
+    pydriller.add_argument(
+        "--only-releases",
+        action="store_true",
+        help="Only analyze tagged commits"
+    )
+
+    pydriller.add_argument(
+        "--filepath",
+        metavar="PATH",
+        help="Only analyze commits that modified this file"
+    )
+
+    pydriller.add_argument(
+        "--only-modifications-with-file-types",
+        metavar="TYPE",
+        nargs="+",
+        help="Only analyze commits modifying these file types"
+    )
+
+    pydriller.set_defaults(func=main_commit)
+
+    # GitHub backend.
+    github = backends.add_parser(
+        "github",
+        parents=[common],
+        help="Mine commits using the GitHub API"
+    )
+
+    github.add_argument(
+        "--github-token",
+        metavar="GITHUB TOKEN",
+        default=None,
+        help="GitHub API token. Can also be provided "
+             "through the GITHUB_TOKEN environment variable"
+    )
+
+    github.add_argument(
+        "--per-page",
+        type=int,
+        choices=range(1, 101),
+        metavar="[1-100]",
+        default=100,
+        help="Number of commits per GitHub API page"
+    )
+
+    github.set_defaults(func=main_commit)
+
+
+def configure_analyzer_parser(subparsers):
+
+    network = subparsers.add_parser(
+        "analyzer",
+        help="Construct and analyze a developer network"
+    )
+
     network.add_argument(
-        "--dev_keep_null",
+        "commit_json",
+        help="Path to the JSON file of mined commits"
+    )
+
+    network.add_argument(
+        "--rename-mapping",
+        action="store_true",
+        help="Merge renamed files to the newest filename"
+    )
+
+    network.add_argument(
+        "--developer-mapping",
+        help=(
+            "Python file defining a developer_mapping function, "
+            "or a JSON object mapping developer identities to "
+            "developer identities or None"
+        )
+    )
+
+    network.add_argument(
+        "--component-mapping",
+        help=(
+            "Python file defining a component_mapping function, "
+            "or a JSON object mapping file paths to "
+            "component identities or None"
+        )
+    )
+
+    network.add_argument(
+        "--collaboration",
+        choices=["count", "cosine"],
+        nargs="+",
+        default=[],
+        help="Compute developer collaboration"
+    )
+
+    network.add_argument(
+        "--coupling",
+        choices=[
+            "organizational",
+            "logical",
+            "norm-organizational"
+        ],
+        nargs="+",
+        default=[],
+        help="Compute component coupling"
+    )
+
+    network.add_argument(
+        "--dev-keep-null",
         action=argparse.BooleanOptionalAction,
         default=None,
         help="Whether to retain unmapped developers"
     )
 
     network.add_argument(
-        "--comp_keep_null",
+        "--comp-keep-null",
         action=argparse.BooleanOptionalAction,
         default=None,
         help="Whether to retain unmapped files"
     )
 
-    # Sub-commands for main
-    subparsers = parser.add_subparsers(required=True)
+    network.set_defaults(func=main_network)
 
-    # Commit command
-    commit_sub = subparsers.add_parser('miner', parents=[commit], help='Mine commits of a repository',
-                                       conflict_handler='resolve')
-    commit_sub.set_defaults(func=main_commit)
+def main(argv: list[str] | None = None):
 
-    # Network command
-    network_sub = subparsers.add_parser('analyzer', parents=[network],
-                                        help='Construct a developer network from a commit file and analyze it for collaboration/coupling',
-                                        conflict_handler='resolve')
-    network_sub.set_defaults(func=main_network)
+    if argv is None:
+        argv = sys.argv[1:]
 
-    # Parse the arguments
-    args = parser.parse_args()
+    parser = argparse.ArgumentParser(
+        description="MiSON - MicroService Organisational Network miner",
+        prog="mison"
+    )
+
+    subparsers = parser.add_subparsers(
+        dest="command",
+        required=True
+    )
+
+    configure_miner_parser(subparsers)
+    configure_analyzer_parser(subparsers)
+
+    args = parser.parse_args(argv or ["--help"])
 
     if args.func is main_network:
         if args.developer_mapping is not None and args.dev_keep_null is None:
             parser.error(
-                "--developer_mapping requires either "
-                "--dev_keep_null or --no-dev_keep_null"
+                "--developer-mapping requires either "
+                "--dev-keep-null or --no-dev-keep-null"
             )
 
         if args.component_mapping is not None and args.comp_keep_null is None:
             parser.error(
-                "--component_mapping requires either "
-                "--comp_keep_null or --no-comp_keep_null"
+                "--component-mapping requires either "
+                "--comp-keep-null or --no-comp-keep-null"
             )
 
     args.func(args)
