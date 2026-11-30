@@ -1,8 +1,9 @@
 from .miner import GitMiner, GithubMiner, PydrillerMiner
+from .objects import Developer, File, Component
 from .objects.json import CommitJSONEncoder, CommitJSONDecoder
-from .networks import DevFileMapping, DevComponentMapping
+from .networks import DevFileMapping
 from .networks.collaboration import CountCollaboration, CosineCollaboration
-from .networks.coupling import OrganizationalCoupling, LogicalCoupling
+from .networks.coupling import OrganizationalCoupling, LogicalCoupling, NormalizedOrganizationalCoupling
 
 import argparse
 import datetime
@@ -61,6 +62,7 @@ def main_network(args):
         elif args.developer_mapping.endswith(".json"):
             with open(args.developer_mapping, 'r') as f:
                 dev_mapping = json.load(f)
+                dev_mapping = {Developer(k): Developer(v) for k, v in dev_mapping.items()}
         else:
             raise ValueError("--developer_mapping must be a .py or .json file")
     if args.component_mapping is not None:
@@ -69,30 +71,36 @@ def main_network(args):
         elif args.component_mapping.endswith(".json"):
             with open(args.component_mapping, 'r') as f:
                 comp_mapping = json.load(f)
+                comp_mapping = {File(k): Component(v) for k, v in comp_mapping.items()}
         else:
             raise ValueError("--component_mapping must be a .py or .json file")
     G = DevFileMapping(data)
     savefile = args.commit_json.replace(".json", "")
-    if args.quick_clean:
-        G.quick_clean_devs()
     if args.rename_mapping:
         G.map_renamed_files()
     if args.developer_mapping is not None:
-        G.map_developers(dev_mapping)
+        G.map_developers(dev_mapping, keep_null=args.dev_keep_null)
     if args.component_mapping is not None:
-        G = DevComponentMapping(G, comp_mapping)
+        G = G.apply_component_mapping(comp_mapping, keep_null=args.comp_keep_null)
     if "count" in args.collaboration:
         D = CountCollaboration(G)
-        D.to_json(f"{savefile}_count_collaboration.json")
+        D.to_json(f"{savefile}_collaboration_count.json")
     if "cosine" in args.collaboration:
         D = CosineCollaboration(G)
-        D.to_json(f"{savefile}_cosine_collaboration.json")
+        D.to_json(f"{savefile}_collaboration_cosine.json")
     if "organisational" in args.coupling:
         D = OrganizationalCoupling(G)
-        D.to_json(f"{savefile}_organisational_coupling.json")
+        D.to_json(f"{savefile}_coupling_organizational.json")
+        if "norm_organizational" in args.coupling:
+            D = D.normalize()
+            D.to_json(f"{savefile}_coupling_organizational_norm.json")
+    else:
+        if "norm_organizational" in args.coupling:
+            D = NormalizedOrganizationalCoupling(G)
+            D.to_json(f"{savefile}_coupling_organizational_norm.json")
     if "logical" in args.coupling:
         D = LogicalCoupling(G)
-        D.to_json(f"{savefile}_logical_coupling.json")
+        D.to_json(f"{savefile}_coupling_logical.json")
 
 
 def main():
@@ -155,31 +163,32 @@ def main():
 
     # Network parameters
     network = argparse.ArgumentParser(description='Construct a developer network from a commit table', add_help=False)
-    network.add_argument('--commit_json', type=str, required=True, help='Input path of the csv table of mined commits')
-    network.add_argument('--quick_clean', action='store_true', help='If set, use pre-defined stop-list to remove developer nodes')
+    network.add_argument('commit_json', type=str, help='Input path of the csv table of mined commits')
     network.add_argument('--rename_mapping', action='store_true', help='If set, merge renamed files to the newest file name')
     network.add_argument('--developer_mapping', type=str, required=False,
                         help='File to import developer mapping from. Can be a .py file which defines '
-                             "a function 'developer_mapping'"
-                             "or a .json files with a dictionary")
+                             "a top-level function 'developer_mapping'"
+                             "or a .json file with a dictionary whose keys and values are passed to Developer() constructor")
+    network.add_argument("--dev_keep_null", type=bool, required=False, help="Value of keep_null parameter for map_developers()")
     network.add_argument('--component_mapping', type=str, required=False,
                          help='File to import component mapping from. Can be a .py file which defines '
-                              "a function 'component_mapping'"
-                              "or a .json files with a dictionary")
+                              "a top-level function 'component_mapping'"
+                              "or a .json file with a dictionary whose keys are passed to File() constructor and values to Component() constructor")
+    network.add_argument("--comp_keep_null", type=bool, required=False, help="Value of keep_null parameter for apply_component_mapping()")
     network.add_argument('--collaboration', choices=['count', 'cosine'], nargs='+', required=False, help='Compute the developer collaboration')
-    network.add_argument('--coupling', choices=['organisational', 'logical'], nargs='+', required=False, help='Compute the component coupling')
+    network.add_argument('--coupling', choices=['organisational', 'logical', 'norm_organizatonal'], nargs='+', required=False, help='Compute the component coupling')
 
     # Sub-commands for main
     subparsers = parser.add_subparsers(required=True)
 
     # Commit command
-    commit_sub = subparsers.add_parser('commit', parents=[commit], help='Mine commits of a repository with PyDriller',
+    commit_sub = subparsers.add_parser('miner', parents=[commit], help='Mine commits of a repository',
                                        conflict_handler='resolve')
     commit_sub.set_defaults(func=main_commit)
 
     # Network command
-    network_sub = subparsers.add_parser('network', parents=[network],
-                                        help='Construct a developer network from a commit table',
+    network_sub = subparsers.add_parser('analyzer', parents=[network],
+                                        help='Construct a developer network from a commit file and analyze it for collaboration/coupling',
                                         conflict_handler='resolve')
     network_sub.set_defaults(func=main_network)
 
