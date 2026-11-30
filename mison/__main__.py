@@ -1,5 +1,5 @@
 from .miner import GitMiner, GithubMiner, PydrillerMiner
-from mison.objects.json import CommitJSONEncoder, CommitJSONDecoder
+from .objects.json import CommitJSONEncoder, CommitJSONDecoder
 from .networks import DevFileMapping, DevComponentMapping
 from .networks.collaboration import CountCollaboration, CosineCollaboration
 from .networks.coupling import OrganizationalCoupling, LogicalCoupling
@@ -47,9 +47,9 @@ def main_commit(args):
     elif args.backend == 'github':
         miner = GithubMiner(repo=args.repo, github_token=args.github_token, per_page=args.per_page)
     elif args.backend == 'git':
-        miner = GitMiner(repo=args.repo, start_commit=args.start_commit, skip_merge_commits=args.keep_merge_commits)
+        miner = GitMiner(repo=args.repo, start_commit=args.start_commit, skip_merge_commits=args.skip_merge_commits)
     data = miner.mine_commits()
-    with open(args.commit_json, 'w') as f:
+    with open(args.out, 'w') as f:
         json.dump(data, f, cls=CommitJSONEncoder, indent=4)
 
 def main_network(args):
@@ -108,27 +108,27 @@ def main():
     commit = argparse.ArgumentParser(description='Mine commits of a repository with PyDriller', add_help=False)
     commit.add_argument('--repo', type=str, required=True, help='Path to the repository (local path or URL)')
     commit.add_argument('--backend', choices=['git', 'pydriller', 'github'], required=True, help='Available backends for commit mining')
-    commit.add_argument('--commit_json', type=str, required=True,
-                            help='Output path for the json file of mined commits')
+    commit.add_argument('--out', type=str, required=True,
+                            help='Output path for the JSON file of mined commits')
 
     # Parameters for git miner
     git = commit.add_argument_group('Git backend parameters', 'Parameters for mining commits with GitPython backend')
     git.add_argument('--start_commit', required=False, type=str,
                      help="Start traversing history from this commit towards its parents recursively")
-    git.add_argument('--keep_merge_commits', action='store_false',
-                     help="If set, git miner will not ignore merge commits (commits with more than 1 parent)")
+    git.add_argument('--skip_merge_commits', action='store_true',
+                     help="If set, git miner will ignore merge commits (commits with more than 1 parent)")
 
     # Filters for PyDriller
     pydriller = commit.add_argument_group('PyDriller backend parameters', 'Parameters for mining commits with PyDriller backend')
     # FROM
     pydriller.add_argument('--since', required=False, type=datetime.datetime.fromisoformat,
-                        help='Only commits after this date will be analyzed (converted to datetime object)')
+                        help='Only commits after this date (ISO format) will be analyzed (converted to datetime object)')
     pydriller.add_argument('--from_commit', required=False, type=str,
                         help='Only commits after this commit hash will be analyzed')
     pydriller.add_argument('--from_tag', required=False, type=str, help='Only commits after this commit tag will be analyzed')
     # TO
     pydriller.add_argument('--to', required=False, type=datetime.datetime.fromisoformat,
-                      help='Only commits up to this date will be analyzed (converted to datetime object)')
+                      help='Only commits up to this date (ISO format) will be analyzed (converted to datetime object)')
     pydriller.add_argument('--to_commit', required=False, type=str, help='Only commits up to this commit hash will be analyzed')
     pydriller.add_argument('--to_tag', required=False, type=str, help='Only commits up to this commit tag will be analyzed')
     # Filters
