@@ -9,10 +9,22 @@ from git import Repo, NULL_TREE
 from pydriller import Repository, ModificationType
 import requests
 
-__all__ = ['CommitMiner', 'GitMiner', 'PydrillerMiner', 'GithubMiner']
+__all__ = ['CommitMiner', 'GitMiner', 'PydrillerMiner', 'GithubMiner', 'GitPythonMiner']
 
 from mison.objects import ModifiedFile, Commit
 import logging
+
+
+def decode_metadata(value: bytes) -> str:
+    """Decode Git metadata while accommodating legacy encodings."""
+
+    for encoding in ("utf-8", "cp1252", "latin-1"):
+        try:
+            return value.decode(encoding)
+        except UnicodeDecodeError:
+            continue
+
+    return value.decode("utf-8", errors="replace")
 
 
 class CommitMiner(ABC):
@@ -35,7 +47,7 @@ class CommitMiner(ABC):
         ...
 
 
-class GitMiner(CommitMiner):
+class GitPythonMiner(CommitMiner):
     """Commit miner using the 'git' library as backend"""
 
     def __init__(self, repo: str, start_commit: str = None,
@@ -269,3 +281,299 @@ class GithubMiner(CommitMiner):
 
         self._logger.info("Finished mining commits.")
         return commits_data
+
+
+class GitMiner(CommitMiner):
+    """Commit miner using Git directly as backend."""
+
+    def __init__(
+        self,
+        repo: str,
+        start_commit: str = None,
+        skip_merge_commits=False,
+    ):
+        """Mine all commits with a BFS from a given commit to its parents.
+
+        :param repo: str, Path to repository to be mined
+        :param start_commit: str, Hash of the starting commit
+        :param skip_merge_commits: bool, Skip commits with more than 1 parent
+        """
+        super().__init__(repo)
+        self._skip_merge_commits = skip_merge_commits
+        self._start_commit = start_commit
+        self._logger = logging.getLogger(
+            f"mison.miner.{type(self).__name__}"
+        )
+
+        self._git("rev-parse", "--git-dir")
+
+        self._logger.info(f"Initialized repository {repo}.")
+
+    def _git(self, *args: str) -> bytes:
+        """Execute a Git command and return its output as raw bytes."""
+
+        result = subprocess.run(
+            ["git", "-C", self._repo, *args],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            check=True,
+        )
+
+        return result.stdout
+
+    def _mine_metadata(self) -> dict:
+        """Retrieve commit metadata without implicit text decoding."""
+
+        start_commit = self._start_commit or "HEAD"
+
+        output = self._git(
+            "log",
+            "--encoding=UTF-8",
+            "--format=%H%x00%P%x00%an%x00%ae%x00%cn%x00%ce%x00%cI",
+            "-z",
+            start_commit,
+            "--",
+        )
+
+        fields = output.split(b"\x00")
+
+        if fields[-1] == b"":
+            fields.pop()
+
+        if len(fields) % 7 != 0:
+            raise ValueError(
+                f"Unexpected Git metadata format for {self._repo}"
+            )
+
+        metadata = {}
+
+        for i in range(0, len(fields), 7):
+
+            sha = fields[i].decode("ascii")
+
+            metadata[sha] = {
+                "parents": fields[i + 1].decode("ascii").split(),
+                "author_name": decode_metadata(fields[i + 2]),
+                "author_email": decode_metadata(fields[i + 3]),
+                "committer_name": decode_metadata(fields[i + 4]),
+                "committer_email": decode_metadata(fields[i + 5]),
+                "commit_date": datetime.fromisoformat(
+                    fields[i + 6].decode("ascii").replace("Z", "+00:00")
+                ),
+            }
+
+        return metadata
+
+    def _diff_args(self, sha: str, parents: list) -> list:
+        """Construct arguments for diffing against the first parent."""
+
+        args = [
+            "diff-tree",
+            "--no-commit-id",
+            "-r",
+            "-M",
+        ]
+
+        if parents:
+            args.extend([parents[0], sha])
+        else:
+            args.extend(["--root", sha])
+
+        return args
+
+    def _mine_numstat(self, sha: str, parents: list) -> dict:
+        """Retrieve file-level additions and deletions."""
+
+        output = self._git(
+            *self._diff_args(sha, parents),
+            "--numstat",
+            "-z",
+            "--",
+        )
+
+        fields = output.split(b"\x00")
+        numstat = {}
+
+        i = 0
+
+        while i < len(fields):
+
+            field = fields[i]
+            i += 1
+
+            if not field:
+                continue
+
+            parts = field.split(b"\t", 2)
+
+            if len(parts) != 3:
+                raise ValueError(
+                    f"Unexpected numstat format for commit {sha}"
+                )
+
+            added, deleted, path = parts
+
+            # Renamed files have a separate old and new path.
+            if path == b"":
+                old_path = fields[i]
+                new_path = fields[i + 1]
+                i += 2
+                path = new_path
+
+            # Binary files do not have line-level statistics.
+            if added == b"-" or deleted == b"-":
+                numstat[path] = (0, 0)
+            else:
+                numstat[path] = (int(added), int(deleted))
+
+        return numstat
+
+    def _mine_modified_files(
+        self,
+        sha: str,
+        parents: list,
+    ) -> List[ModifiedFile]:
+        """Retrieve modified files and their change types."""
+
+        numstat = self._mine_numstat(sha, parents)
+
+        output = self._git(
+            *self._diff_args(sha, parents),
+            "--name-status",
+            "-z",
+            "--",
+        )
+
+        fields = output.split(b"\x00")
+        modified_files: List[ModifiedFile] = []
+
+        i = 0
+
+        while i < len(fields):
+
+            status = fields[i]
+            i += 1
+
+            if not status:
+                continue
+
+            change_type = status[:1]
+
+            if change_type == b"R":
+                old_path = fields[i]
+                new_path = fields[i + 1]
+                i += 2
+
+                mod_type = ModificationType.RENAME
+
+            elif change_type == b"C":
+                old_path = fields[i]
+                new_path = fields[i + 1]
+                i += 2
+
+                mod_type = ModificationType.COPY
+
+            else:
+                path = fields[i]
+                i += 1
+
+                if change_type == b"A":
+                    old_path = None
+                    new_path = path
+                    mod_type = ModificationType.ADD
+
+                elif change_type == b"D":
+                    old_path = path
+                    new_path = None
+                    mod_type = ModificationType.DELETE
+
+                else:
+                    old_path = path
+                    new_path = path
+                    mod_type = ModificationType.MODIFY
+
+            additions, deletions = numstat.get(
+                new_path or old_path,
+                (0, 0),
+            )
+
+            modified_files.append(
+                ModifiedFile(
+                    new_path=(
+                        decode_metadata(new_path)
+                        if new_path is not None
+                        else None
+                    ),
+                    old_path=(
+                        decode_metadata(old_path)
+                        if old_path is not None
+                        else None
+                    ),
+                    modification_type=mod_type,
+                    additions=additions,
+                    deletions=deletions,
+                )
+            )
+
+        return modified_files
+
+    def mine_commits(self) -> List[Commit]:
+
+        commits: List[Commit] = []
+        visited = set()
+
+        start_commit = self._git(
+            "rev-parse",
+            "--verify",
+            f"{self._start_commit or 'HEAD'}^{{commit}}",
+        ).decode("ascii").strip()
+
+        self._logger.info("Starting mining commits...")
+
+        metadata = self._mine_metadata()
+
+        queue = deque([start_commit])
+
+        while queue:
+
+            sha = queue.popleft()
+
+            if sha in visited:
+                continue
+
+            visited.add(sha)
+
+            self._logger.info(f"Processing {sha}")
+
+            commit = metadata[sha]
+            parents = commit["parents"]
+
+            # Enqueue parent commits.
+            for parent in parents:
+                queue.append(parent)
+
+            # Skip merge commits (more than one parent).
+            if self._skip_merge_commits and len(parents) > 1:
+                self._logger.info(f"Skipping merge commit {sha}")
+                continue
+
+            modified_files = self._mine_modified_files(
+                sha,
+                parents,
+            )
+
+            commits.append(
+                Commit(
+                    sha=sha,
+                    author_name=commit["author_name"],
+                    author_email=commit["author_email"],
+                    committer_name=commit["committer_name"],
+                    committer_email=commit["committer_email"],
+                    commit_date=commit["commit_date"],
+                    modified_files=modified_files,
+                )
+            )
+
+        self._logger.info("Finished mining commits.")
+
+        return commits

@@ -1,4 +1,4 @@
-from .miner import GitMiner, GithubMiner, PydrillerMiner
+from .miner import GitMiner, GithubMiner, PydrillerMiner, GitPythonMiner
 from .objects import Developer, File, Component
 from .objects.json import CommitJSONEncoder, CommitJSONDecoder
 from .networks import DevFileMapping
@@ -69,6 +69,8 @@ def main_commit(args):
         miner = GithubMiner(repo=args.repo, github_token=args.github_token, per_page=args.per_page)
     elif args.backend == 'git':
         miner = GitMiner(repo=args.repo, start_commit=args.start_commit, skip_merge_commits=args.skip_merge_commits)
+    elif args.backend == 'gitpython':
+        miner = GitPythonMiner(repo=args.repo, start_commit=args.start_commit, skip_merge_commits=args.skip_merge_commits)
     data = miner.mine_commits()
     with open(args.out, 'w', encoding="utf-8") as f:
         json.dump(data, f, cls=CommitJSONEncoder, indent=4)
@@ -161,7 +163,7 @@ def configure_miner_parser(subparsers):
     git = backends.add_parser(
         "git",
         parents=[common],
-        help="Mine commits using GitPython"
+        help="Mine commits using git"
     )
 
     git.add_argument(
@@ -178,6 +180,28 @@ def configure_miner_parser(subparsers):
     )
 
     git.set_defaults(func=main_commit)
+
+    # GitPython backend
+    gitpython = backends.add_parser(
+        "gitpython",
+        parents=[common],
+        help="Mine commits using GitPython"
+    )
+
+    gitpython.add_argument(
+        "--start-commit",
+        metavar="COMMIT",
+        help="Start traversing history from this commit "
+             "towards its parents recursively"
+    )
+
+    gitpython.add_argument(
+        "--skip-merge-commits",
+        action="store_true",
+        help="Ignore commits with more than one parent"
+    )
+
+    gitpython.set_defaults(func=main_commit)
 
     # PyDriller backend.
     pydriller = backends.add_parser(
