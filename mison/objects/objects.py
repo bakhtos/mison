@@ -18,27 +18,26 @@ class Node(ABC):
     def __init__(self, identity):
         """Construct a Node from identity.
 
-        :param identity: The unique string representing the node, must be convertible with str() if not a sting itself.
+        :param identity: The unique object representing the node.
         """
-        self._identity: str = str(identity)
-        self._aliases: set[str] = set()
+        self._identity = identity
+        self._aliases: set = set()
 
     @property
     @final
-    def identity(self) -> str:
-        """A unique string representing the Node."""
+    def identity(self):
+        """A unique object representing the Node."""
         return self._identity
 
     @property
     @final
-    def aliases(self) -> list[str]:
+    def aliases(self) -> list:
         """Other identities associated with the Node."""
         return sorted(self._aliases)
 
     @final
     def add_alias(self, alias):
         """Add another alias associated with this Node."""
-        alias = str(alias)
         if alias != self.identity:
             self._aliases.add(alias)
 
@@ -79,7 +78,7 @@ class Node(ABC):
         return hash((type(self), self._identity))
 
     def __str__(self):
-        return f"{self.NODE_TYPE}({self._identity})"
+        return f"{self.NODE_TYPE}({str(self._identity)})"
 
 
 class Component(Node):
